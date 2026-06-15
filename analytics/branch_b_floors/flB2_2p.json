@@ -1,0 +1,92 @@
+[
+ {
+  "A": "dt2p_2/main.py",
+  "B": "beta4p_3_2/main.py",
+  "players": 2,
+  "n": 150,
+  "wr": 0.443,
+  "margin": -238.2,
+  "crashes": 0
+ },
+ {
+  "A": "dt2p_6/main.py",
+  "B": "beta4p_3_2/main.py",
+  "players": 2,
+  "n": 150,
+  "wr": 0.557,
+  "margin": 35.8,
+  "crashes": 0
+ },
+ {
+  "A": "ot2p_16/main.py",
+  "B": "beta4p_3_2/main.py",
+  "players": 2,
+  "n": 150,
+  "wr": 0.57,
+  "margin": 98.9,
+  "crashes": 0
+ },
+ {
+  "A": "ot2p_8/main.py",
+  "B": "beta4p_3_2/main.py",
+  "players": 2,
+  "n": 150,
+  "wr": 0.327,
+  "margin": -198.4,
+  "crashes": 0
+ },
+ {
+  "A": "rb2p_16/main.py",
+  "B": "beta4p_3_2/main.py",
+  "players": 2,
+  "n": 150,
+  "wr": 0.507,
+  "margin": -201.2,
+  "crashes": 0
+ },
+ {
+  "A": "rb2p_28/main.py",
+  "B": "beta4p_3_2/main.py",
+  "players": 2,
+  "n": 150,
+  "wr": 0.507,
+  "margin": -43.8,
+  "crashes": 0
+ },
+ {
+  "A": "sl2p_16/main.py",
+  "B": "beta4p_3_2/main.py",
+  "players": 2,
+  "n": 150,
+  "wr": 0.553,
+  "margin": 45.1,
+  "crashes": 0
+ },
+ {
+  "A": "sl2p_8/main.py",
+  "B": "beta4p_3_2/main.py",
+  "players": 2,
+  "n": 150,
+  "wr": 0.553,
+  "margin": 68.2,
+  "crashes": 0
+ },
+ {
+  "A": "wv2p_3/main.py",
+  "B": "beta4p_3_2/main.py",
+  "players": 2,
+  "n": 150,
+  "wr": 0.56,
+  "margin": 67.9,
+  "crashes": 0
+ },
+ {
+  "A": "wv2p_4/main.py",
+  "B": "beta4p_3_2/main.py",
+  "players": 2,
+  "n": 150,
+  "wr": 0.553,
+  "margin": 47.3,
+  "crashes": 0
+ }
+]

@@ -1,0 +1,11 @@
+[
+ {
+  "A": "dt4p_4/main.py",
+  "B": "beta4p_3_2/main.py",
+  "players": 4,
+  "n": 150,
+  "wr": 0.467,
+  "margin": -28.8,
+  "crashes": 0
+ }
+]

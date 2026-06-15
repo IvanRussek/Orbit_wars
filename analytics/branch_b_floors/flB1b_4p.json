@@ -1,0 +1,20 @@
+[
+ {
+  "A": "co4p_20/main.py",
+  "B": "beta4p_3_2/main.py",
+  "players": 4,
+  "n": 150,
+  "wr": 0.45,
+  "margin": -216.7,
+  "crashes": 0
+ },
+ {
+  "A": "co4p_40/main.py",
+  "B": "beta4p_3_2/main.py",
+  "players": 4,
+  "n": 150,
+  "wr": 0.413,
+  "margin": -381.0,
+  "crashes": 0
+ }
+]

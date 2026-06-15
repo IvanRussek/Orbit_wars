@@ -1,0 +1,20 @@
+[
+ {
+  "A": "flcombo_ot16_ms6/main.py",
+  "B": "beta4p_3_2/main.py",
+  "players": 2,
+  "n": 150,
+  "wr": 0.547,
+  "margin": -376.6,
+  "crashes": 0
+ },
+ {
+  "A": "producer_v2s/main.py",
+  "B": "beta4p_3_2/main.py",
+  "players": 2,
+  "n": 150,
+  "wr": 0.38,
+  "margin": -219.7,
+  "crashes": 0
+ }
+]

@@ -1,0 +1,47 @@
+[
+ {
+  "A": "co2p_15/main.py",
+  "B": "beta4p_3_2/main.py",
+  "players": 2,
+  "n": 150,
+  "wr": 0.37,
+  "margin": -751.9,
+  "crashes": 0
+ },
+ {
+  "A": "co2p_25/main.py",
+  "B": "beta4p_3_2/main.py",
+  "players": 2,
+  "n": 150,
+  "wr": 0.367,
+  "margin": -715.0,
+  "crashes": 0
+ },
+ {
+  "A": "co2p_40/main.py",
+  "B": "beta4p_3_2/main.py",
+  "players": 2,
+  "n": 150,
+  "wr": 0.327,
+  "margin": -1015.1,
+  "crashes": 0
+ },
+ {
+  "A": "ms2p_6/main.py",
+  "B": "beta4p_3_2/main.py",
+  "players": 2,
+  "n": 150,
+  "wr": 0.57,
+  "margin": 496.3,
+  "crashes": 0
+ },
+ {
+  "A": "ms2p_9/main.py",
+  "B": "beta4p_3_2/main.py",
+  "players": 2,
+  "n": 150,
+  "wr": 0.57,
+  "margin": 467.5,
+  "crashes": 0
+ }
+]

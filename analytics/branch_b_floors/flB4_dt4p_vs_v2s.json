@@ -1,0 +1,11 @@
+[
+ {
+  "A": "dt4p_4/main.py",
+  "B": "producer_v2s/main.py",
+  "players": 4,
+  "n": 150,
+  "wr": 0.677,
+  "margin": 634.9,
+  "crashes": 0
+ }
+]
