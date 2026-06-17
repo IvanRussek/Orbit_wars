@@ -3,3 +3,9 @@
 # baseline: cand v0 == producer_v2s
 iteration	batch	name	composite	wr2p	place4p	status	note
 0	baseline	v0	0.8410	0.838	0.844	keep	byte-identical to producer_v2s anchor
+1	A	beta6(lowN)	0.9054	0.922	0.889	winner-curse	low-n inflation, did NOT hold
+2	C	beta6(highN)	0.8490	0.839	0.859	discard	flat/negative vs v0 at high n
+3	C	b5_ms8	0.8672	0.859	0.875	soft-overfit	+0.016 soft pool, within noise
+4	hard	all-beta	<v0	-	-	discard	beta-caution WORSE than v0 vs strong bots
+5	D	p4_b5ms8	soft+0.014/hard-0.017	-	-	discard	4p-conservation overfits soft pool, reverses on hard
+CONCLUSION	-	v0(vanilla)	0.8516	0.854	0.849	KEEP	producer at tuning ceiling; knob-heuristics exhausted
