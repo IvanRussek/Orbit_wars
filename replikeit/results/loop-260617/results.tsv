@@ -1,0 +1,5 @@
+# metric_direction: higher_is_better
+# metric: composite = 0.5*wr2p(diverse pool) + 0.5*place4p
+# baseline: cand v0 == producer_v2s
+iteration	batch	name	composite	wr2p	place4p	status	note
+0	baseline	v0	0.8410	0.838	0.844	keep	byte-identical to producer_v2s anchor

@@ -16,6 +16,13 @@ Usage:
 Last stdout line is the bare composite number (for autoresearch Verify).
 """
 import sys, os, time, argparse, warnings, contextlib, io, itertools, json
+
+# CRITICAL: pin 1 math thread per worker — torch defaults to all cores, so N parallel
+# games each spawn N threads → oversubscription thrashing (~25x slower). Must be set
+# before any worker imports torch (fork inherits this env).
+for _v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ.setdefault(_v, "1")
+
 from concurrent.futures import ProcessPoolExecutor
 
 warnings.filterwarnings("ignore")
@@ -44,6 +51,11 @@ def _make_run(specs, seed, players):
 def _play(job):
     """One game. job = (mode, cand, opps_tuple, cand_seat, seed)."""
     mode, cand, opps, cand_seat, seed = job
+    try:
+        import torch
+        torch.set_num_threads(1)
+    except Exception:
+        pass
     players = 2 if mode == "2p" else 4
     specs = list(opps)
     specs.insert(cand_seat, cand)
@@ -73,9 +85,17 @@ def _play(job):
             "margin": cand_margin, "steps": nsteps}
 
 
+def _active_pool():
+    """POOL by default; override with BENCH_POOL=comma,sep,paths for hard-set checks."""
+    ov = os.environ.get("BENCH_POOL", "").strip()
+    if ov:
+        return [os.path.abspath(p) for p in ov.split(",") if p.strip()]
+    return POOL.pool_paths()
+
+
 def build_jobs(cand, n2p, n4p, base_seed=7000):
     jobs = []
-    paths = POOL.pool_paths()
+    paths = _active_pool()
     # 2p: candidate vs each opp, seats balanced over n2p games
     for oi, opp in enumerate(paths):
         for g in range(n2p):
@@ -118,7 +138,8 @@ def main():
     wr2p = sum(r["wl"] for r in r2) / len(r2) if r2 else float("nan")
     place4p = sum(r["place"] for r in r4) / len(r4) if r4 else float("nan")
     # per-opponent 2p breakdown
-    names = POOL.pool_names()
+    _names = POOL.pool_names()
+    names = type("_N", (), {"get": staticmethod(lambda p, d=None: _names.get(p, os.path.basename(p)))})()
     by_opp = {}
     for r in r2:
         by_opp.setdefault(r["opp"], []).append(r["wl"])

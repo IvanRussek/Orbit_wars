@@ -29,18 +29,11 @@ import main as base  # producer_v2s/main.py (engine + ProducerLiteConfig + run_t
 from orbit_lite.adapter import single_obs_to_tensor, sparse_action_row_to_moves
 
 # ---------------------------------------------------------------------------
-# KNOBS — the autoresearch loop edits these.  v0 == producer_v2s defaults.
+# KNOBS — pure DELTAS over the real producer_v2s configs (empty = byte-identical
+# to producer_v2s).  The autoresearch loop edits these.
 # ---------------------------------------------------------------------------
-KNOBS_2P = dict(
-    horizon=18, max_sources_per_lane=12, max_offensive_targets=12,
-    max_defensive_targets=4, max_waves_per_turn=6, roi_threshold=1.5,
-    min_ships_to_launch=4.0, reinforce_size_beta=2.2,
-)
-KNOBS_4P = dict(  # producer_v2s CONFIG_4P
-    horizon=13, max_sources_per_lane=6, max_offensive_targets=12,
-    max_defensive_targets=2, max_waves_per_turn=6, roi_threshold=1.5,
-    min_ships_to_launch=4.0, reinforce_size_beta=2.2,
-)
+KNOBS_2P = dict()
+KNOBS_4P = dict()
 
 # Overlay params (all OFF / neutral at v0).
 OVERLAY = dict(
@@ -53,9 +46,21 @@ OVERLAY = dict(
 )
 
 
+# Optional runtime override (for sweeps): CAND_CONFIG=/path/to.json with keys
+# {"KNOBS_2P":{...patch}, "KNOBS_4P":{...patch}, "OVERLAY":{...patch}}.
+_cfgpath = os.environ.get("CAND_CONFIG", "")
+if _cfgpath and os.path.isfile(_cfgpath):
+    import json as _json
+    _ov = _json.load(open(_cfgpath))
+    KNOBS_2P.update(_ov.get("KNOBS_2P", {}))
+    KNOBS_4P.update(_ov.get("KNOBS_4P", {}))
+    OVERLAY.update(_ov.get("OVERLAY", {}))
+
+
 def _cfg(player_count):
-    knobs = KNOBS_4P if player_count >= 4 else KNOBS_2P
-    return dataclasses.replace(base.ProducerLiteConfig(), **knobs)
+    if player_count >= 4:
+        return dataclasses.replace(base.CONFIG_4P, **KNOBS_4P)
+    return dataclasses.replace(base.ProducerLiteConfig(), **KNOBS_2P)
 
 
 class _Mem:

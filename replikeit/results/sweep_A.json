@@ -1,0 +1,287 @@
+[
+  {
+    "name": "beta6",
+    "composite": 0.9054,
+    "secs": 111.7,
+    "wr2p": 0.921875,
+    "place4p": 0.8888888888888888,
+    "crashes": 0,
+    "by_opp": {
+      "kuni05_1240": 0.75,
+      "roman": 1.0,
+      "roman_strong": 0.75,
+      "suneet": 1.0,
+      "vickimar": 1.0,
+      "safar1": 1.0,
+      "penguin": 1.0,
+      "shuming": 0.875
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "roi25",
+    "composite": 0.8698,
+    "secs": 144.9,
+    "wr2p": 0.90625,
+    "place4p": 0.8333333333333334,
+    "crashes": 0,
+    "by_opp": {
+      "kuni05_1240": 0.75,
+      "roman": 1.0,
+      "roman_strong": 0.875,
+      "suneet": 1.0,
+      "vickimar": 1.0,
+      "safar1": 1.0,
+      "penguin": 1.0,
+      "shuming": 0.625
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "minship8",
+    "composite": 0.8611,
+    "secs": 138.3,
+    "wr2p": 0.875,
+    "place4p": 0.8472222222222222,
+    "crashes": 0,
+    "by_opp": {
+      "kuni05_1240": 0.625,
+      "roman": 1.0,
+      "roman_strong": 0.625,
+      "suneet": 1.0,
+      "vickimar": 1.0,
+      "safar1": 1.0,
+      "penguin": 0.875,
+      "shuming": 0.875
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "off16",
+    "composite": 0.8542,
+    "secs": 153.2,
+    "wr2p": 0.875,
+    "place4p": 0.8333333333333334,
+    "crashes": 0,
+    "by_opp": {
+      "kuni05_1240": 0.625,
+      "roman": 1.0,
+      "roman_strong": 0.625,
+      "suneet": 1.0,
+      "vickimar": 1.0,
+      "safar1": 1.0,
+      "penguin": 0.875,
+      "shuming": 0.875
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "beta4",
+    "composite": 0.8533,
+    "secs": 146.5,
+    "wr2p": 0.859375,
+    "place4p": 0.8472222222222222,
+    "crashes": 0,
+    "by_opp": {
+      "kuni05_1240": 0.5,
+      "roman": 1.0,
+      "roman_strong": 0.625,
+      "suneet": 1.0,
+      "vickimar": 1.0,
+      "safar1": 1.0,
+      "penguin": 1.0,
+      "shuming": 0.75
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "v0",
+    "composite": 0.8385,
+    "secs": 134.8,
+    "wr2p": 0.84375,
+    "place4p": 0.8333333333333334,
+    "crashes": 0,
+    "by_opp": {
+      "kuni05_1240": 0.625,
+      "roman": 1.0,
+      "roman_strong": 0.625,
+      "suneet": 1.0,
+      "vickimar": 1.0,
+      "safar1": 1.0,
+      "penguin": 0.875,
+      "shuming": 0.625
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "waves3",
+    "composite": 0.8385,
+    "secs": 139.3,
+    "wr2p": 0.84375,
+    "place4p": 0.8333333333333334,
+    "crashes": 0,
+    "by_opp": {
+      "kuni05_1240": 0.625,
+      "roman": 1.0,
+      "roman_strong": 0.625,
+      "suneet": 1.0,
+      "vickimar": 1.0,
+      "safar1": 1.0,
+      "penguin": 0.875,
+      "shuming": 0.625
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "roi10",
+    "composite": 0.8385,
+    "secs": 145.5,
+    "wr2p": 0.84375,
+    "place4p": 0.8333333333333334,
+    "crashes": 0,
+    "by_opp": {
+      "kuni05_1240": 0.625,
+      "roman": 1.0,
+      "roman_strong": 0.625,
+      "suneet": 1.0,
+      "vickimar": 1.0,
+      "safar1": 1.0,
+      "penguin": 0.875,
+      "shuming": 0.625
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "hoard",
+    "composite": 0.8385,
+    "secs": 116.9,
+    "wr2p": 0.84375,
+    "place4p": 0.8333333333333334,
+    "crashes": 0,
+    "by_opp": {
+      "kuni05_1240": 0.625,
+      "roman": 1.0,
+      "roman_strong": 0.625,
+      "suneet": 1.0,
+      "vickimar": 1.0,
+      "safar1": 1.0,
+      "penguin": 0.875,
+      "shuming": 0.625
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "minship12",
+    "composite": 0.8325,
+    "secs": 123.5,
+    "wr2p": 0.859375,
+    "place4p": 0.8055555555555555,
+    "crashes": 0,
+    "by_opp": {
+      "kuni05_1240": 0.625,
+      "roman": 1.0,
+      "roman_strong": 0.75,
+      "suneet": 1.0,
+      "vickimar": 1.0,
+      "safar1": 1.0,
+      "penguin": 0.875,
+      "shuming": 0.625
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "waves2",
+    "composite": 0.8229,
+    "secs": 143.8,
+    "wr2p": 0.8125,
+    "place4p": 0.8333333333333334,
+    "crashes": 0,
+    "by_opp": {
+      "kuni05_1240": 0.625,
+      "roman": 1.0,
+      "roman_strong": 0.5,
+      "suneet": 1.0,
+      "vickimar": 1.0,
+      "safar1": 1.0,
+      "penguin": 0.875,
+      "shuming": 0.5
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "off8",
+    "composite": 0.8151,
+    "secs": 177.3,
+    "wr2p": 0.796875,
+    "place4p": 0.8333333333333334,
+    "crashes": 0,
+    "by_opp": {
+      "kuni05_1240": 0.5,
+      "roman": 1.0,
+      "roman_strong": 0.5,
+      "suneet": 1.0,
+      "vickimar": 1.0,
+      "safar1": 1.0,
+      "penguin": 0.875,
+      "shuming": 0.5
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "hz24",
+    "composite": 0.8073,
+    "secs": 126.5,
+    "wr2p": 0.78125,
+    "place4p": 0.8333333333333334,
+    "crashes": 0,
+    "by_opp": {
+      "kuni05_1240": 0.375,
+      "roman": 1.0,
+      "roman_strong": 0.5,
+      "suneet": 1.0,
+      "vickimar": 1.0,
+      "safar1": 0.875,
+      "penguin": 0.875,
+      "shuming": 0.625
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "p4res25",
+    "composite": 0.7969,
+    "secs": 126.6,
+    "wr2p": 0.84375,
+    "place4p": 0.75,
+    "crashes": 0,
+    "by_opp": {
+      "kuni05_1240": 0.625,
+      "roman": 1.0,
+      "roman_strong": 0.625,
+      "suneet": 1.0,
+      "vickimar": 1.0,
+      "safar1": 1.0,
+      "penguin": 0.875,
+      "shuming": 0.625
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "p4res40",
+    "composite": 0.783,
+    "secs": 122.1,
+    "wr2p": 0.84375,
+    "place4p": 0.7222222222222222,
+    "crashes": 0,
+    "by_opp": {
+      "kuni05_1240": 0.625,
+      "roman": 1.0,
+      "roman_strong": 0.625,
+      "suneet": 1.0,
+      "vickimar": 1.0,
+      "safar1": 1.0,
+      "penguin": 0.875,
+      "shuming": 0.625
+    },
+    "stderr_tail": []
+  }
+]

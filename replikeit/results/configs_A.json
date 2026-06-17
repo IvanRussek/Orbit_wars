@@ -1,0 +1,17 @@
+[
+  {"name": "v0"},
+  {"name": "waves3",  "KNOBS_2P": {"max_waves_per_turn": 3}, "KNOBS_4P": {"max_waves_per_turn": 3}},
+  {"name": "waves2",  "KNOBS_2P": {"max_waves_per_turn": 2}, "KNOBS_4P": {"max_waves_per_turn": 2}},
+  {"name": "minship8",  "KNOBS_2P": {"min_ships_to_launch": 8.0}, "KNOBS_4P": {"min_ships_to_launch": 8.0}},
+  {"name": "minship12", "KNOBS_2P": {"min_ships_to_launch": 12.0}, "KNOBS_4P": {"min_ships_to_launch": 12.0}},
+  {"name": "off8",  "KNOBS_2P": {"max_offensive_targets": 8}, "KNOBS_4P": {"max_offensive_targets": 8}},
+  {"name": "off16", "KNOBS_2P": {"max_offensive_targets": 16}, "KNOBS_4P": {"max_offensive_targets": 16}},
+  {"name": "roi10", "KNOBS_2P": {"roi_threshold": 1.0}, "KNOBS_4P": {"roi_threshold": 1.0}},
+  {"name": "roi25", "KNOBS_2P": {"roi_threshold": 2.5}, "KNOBS_4P": {"roi_threshold": 2.5}},
+  {"name": "beta4", "KNOBS_2P": {"reinforce_size_beta": 4.0}, "KNOBS_4P": {"reinforce_size_beta": 4.0}},
+  {"name": "beta6", "KNOBS_2P": {"reinforce_size_beta": 6.0}, "KNOBS_4P": {"reinforce_size_beta": 6.0}},
+  {"name": "hz24",  "KNOBS_2P": {"horizon": 24}},
+  {"name": "p4res25", "OVERLAY": {"enabled": true, "p4_reserve_frac": 0.25}},
+  {"name": "p4res40", "OVERLAY": {"enabled": true, "p4_reserve_frac": 0.40}},
+  {"name": "hoard",   "OVERLAY": {"enabled": true, "hoard_after": 400, "hoard_margin_frac": 0.15}}
+]

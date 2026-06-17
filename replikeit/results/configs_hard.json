@@ -1,0 +1,8 @@
+[
+  {"name": "v0"},
+  {"name": "beta5",  "KNOBS_2P": {"reinforce_size_beta": 5.0}, "KNOBS_4P": {"reinforce_size_beta": 5.0}},
+  {"name": "beta6",  "KNOBS_2P": {"reinforce_size_beta": 6.0}, "KNOBS_4P": {"reinforce_size_beta": 6.0}},
+  {"name": "b6_ms8", "KNOBS_2P": {"reinforce_size_beta": 6.0, "min_ships_to_launch": 8.0}, "KNOBS_4P": {"reinforce_size_beta": 6.0, "min_ships_to_launch": 8.0}},
+  {"name": "b6_roi25", "KNOBS_2P": {"reinforce_size_beta": 6.0, "roi_threshold": 2.5}, "KNOBS_4P": {"reinforce_size_beta": 6.0, "roi_threshold": 2.5}},
+  {"name": "sink", "KNOBS_2P": {"reinforce_size_beta": 6.0, "roi_threshold": 2.5, "max_offensive_targets": 16, "min_ships_to_launch": 8.0}, "KNOBS_4P": {"reinforce_size_beta": 6.0, "roi_threshold": 2.5, "max_offensive_targets": 16, "min_ships_to_launch": 8.0}}
+]
