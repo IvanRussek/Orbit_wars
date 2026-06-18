@@ -68,8 +68,9 @@ def build(ckpt, tag, defend, noop_bias):
     os.makedirs(lib)
     open(os.path.join(lib, "__init__.py"), "w").close()
 
-    # orbital.py: standalone (math only) -> copy verbatim
+    # orbital.py + sim.py: standalone (math only) -> copy verbatim
     shutil.copy(os.path.join(ROOT, "orbital.py"), os.path.join(lib, "orbital.py"))
+    shutil.copy(os.path.join(ROOT, "sim.py"), os.path.join(lib, "sim.py"))
 
     # features.py: drop the repo-root sys.path hack, use package-relative orbital
     _copy_rewrite(
@@ -79,11 +80,13 @@ def build(ckpt, tag, defend, noop_bias):
     )
     # model.py: relative imports already fine
     shutil.copy(os.path.join(HERE, "model.py"), os.path.join(lib, "model.py"))
-    # infer.py: drop repo-root hack, package-relative orbital
+    # infer.py: drop repo-root hack, package-relative orbital + sim
     _copy_rewrite(
         os.path.join(HERE, "infer.py"), os.path.join(lib, "infer.py"),
-        [(r"_ROOT = os\.path\.abspath.*?from orbital import robust_aim",
-          "from .orbital import robust_aim", )],
+        [(r"_ROOT = os\.path\.abspath.*?from orbital import robust_aim  # noqa: E402\n"
+          r"from sim import step as sim_step, score as sim_score, state_from_obs  # noqa: E402",
+          "from .orbital import robust_aim\n"
+          "from .sim import step as sim_step, score as sim_score, state_from_obs", )],
     )
 
     shutil.copy(os.path.join(MODELS, f"{ckpt}.pt"), os.path.join(lib, "model.pt"))

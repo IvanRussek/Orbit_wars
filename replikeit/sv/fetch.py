@@ -77,7 +77,21 @@ def list_filenames(api, slug: str, want: int, page_size: int = 200) -> list[str]
     return names
 
 
-def fetch_date(api, date: str, per_date: int, seed: int = 0) -> int:
+def _dl_one(api, slug, nm, outdir):
+    try:
+        api.dataset_download_file(slug, nm, path=outdir, quiet=True)
+        zp = os.path.join(outdir, nm + ".zip")
+        if os.path.exists(zp):
+            import zipfile
+            with zipfile.ZipFile(zp) as zf:
+                zf.extractall(outdir)
+            os.remove(zp)
+        return True
+    except Exception as e:  # noqa: BLE001
+        return f"{e}"
+
+
+def fetch_date(api, date: str, per_date: int, seed: int = 0, workers: int = 8) -> int:
     slug = f"kaggle/orbit-wars-episodes-{date}"
     outdir = os.path.join(RAW, date)
     os.makedirs(outdir, exist_ok=True)
@@ -88,28 +102,18 @@ def fetch_date(api, date: str, per_date: int, seed: int = 0) -> int:
     names = list_filenames(api, slug, per_date)
     rng = random.Random(seed + hash(date) % 10_000)
     rng.shuffle(names)
+    todo = [nm for nm in names if nm not in have][:max(0, per_date - len(have))]
     got = 0
-    for nm in names:
-        if len(have) + got >= per_date:
-            break
-        if nm in have:
-            continue
-        try:
-            api.dataset_download_file(slug, nm, path=outdir, quiet=True)
-            # unzip if kaggle wrapped it
-            zp = os.path.join(outdir, nm + ".zip")
-            if os.path.exists(zp):
-                import zipfile
-                with zipfile.ZipFile(zp) as zf:
-                    zf.extractall(outdir)
-                os.remove(zp)
-            got += 1
-            if got % 25 == 0:
-                print(f"[{date}] {got}/{per_date - len(have)} downloaded")
-        except Exception as e:  # noqa: BLE001
-            print(f"[{date}] skip {nm}: {e}")
-        time.sleep(0.2)
-    print(f"[{date}] done: +{got} (total {len(have)+got})")
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = {ex.submit(_dl_one, api, slug, nm, outdir): nm for nm in todo}
+        for fu in as_completed(futs):
+            r = fu.result()
+            if r is True:
+                got += 1
+                if got % 50 == 0:
+                    print(f"[{date}] {got}/{len(todo)} downloaded", flush=True)
+    print(f"[{date}] done: +{got} (total {len(have)+got})", flush=True)
     return got
 
 
@@ -119,6 +123,7 @@ def main():
                     help="comma-separated YYYY-MM-DD episode dataset dates")
     ap.add_argument("--per-date", type=int, default=250)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--no-leaderboard", action="store_true")
     args = ap.parse_args()
 
@@ -127,7 +132,7 @@ def main():
         fetch_leaderboard(api)
     total = 0
     for d in [x.strip() for x in args.dates.split(",") if x.strip()]:
-        total += fetch_date(api, d, args.per_date, args.seed)
+        total += fetch_date(api, d, args.per_date, args.seed, args.workers)
     print(f"[fetch] TOTAL new episodes: {total}")
     print(f"[fetch] raw dir: {RAW}")
 
