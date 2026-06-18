@@ -1,3 +1,6 @@
 # metric: bench composite (0.5*wr2p + 0.5*place4p), higher better
 iter	timestamp	model	data	params	composite	wr2p	place4p	notes
 0	2026-06-18	bc_dev	209g/50k	0.44M	0.3333	0.000	0.667	baseline: undertrained dev model, wiped in 2p
+-	2026-06-18	bc_v3	v1	-	0.5807	0.453	0.708	v3_def0: r>=1300 d192L4 ep22 lw4.0 def0.0 nb0.0 acc=- | kuni05_1240:0.38 penguin:0.50 roman:0.75 roman_strong:0.00 safar1:0.38 shuming:0.62 suneet:0.38 vickimar:0.62
+-	2026-06-18	bc_v3	v1	-	0.6111	0.500	0.722	v3_def1.0: r>=1300 d192L4 ep22 lw4.0 def1.0 nb0.0 acc=- | kuni05_1240:0.50 penguin:0.62 roman:0.88 roman_strong:0.12 safar1:0.25 shuming:0.50 suneet:0.50 vickimar:0.62
+-	2026-06-18	bc_v3	v1	-	0.6580	0.594	0.722	v3_def1.5: r>=1300 d192L4 ep22 lw4.0 def1.5 nb0.0 acc=- | kuni05_1240:0.38 penguin:0.75 roman:1.00 roman_strong:0.25 safar1:0.38 shuming:0.62 suneet:0.62 vickimar:0.75
