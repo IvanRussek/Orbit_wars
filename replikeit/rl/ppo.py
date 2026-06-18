@@ -309,10 +309,17 @@ def rollout_vs_agent(net, init_states, opp_agents, max_steps, dev, ms, shape_w, 
             ft = fts[k]
             chosen, logp, _e = sample_turn(logits_c[k], ft["smask"], sample=True)
             mv_le = materialize(states[g], le, chosen, frac_c[k], ft, ms)
+            ov = obs_view(states[g], opp_seat)
             try:
-                mv_opp = opp_agents[g](obs_view(states[g], opp_seat), cfg) or []
+                mv_opp = opp_agents[g](ov, cfg)
+            except TypeError:
+                try:                                   # many kaggle agents take obs only
+                    mv_opp = opp_agents[g](ov)
+                except Exception:  # noqa: BLE001
+                    mv_opp = []
             except Exception:  # noqa: BLE001
                 mv_opp = []
+            mv_opp = mv_opp or []
             acts = [None, None]; acts[le] = mv_le; acts[opp_seat] = mv_opp
             tj = traj[g]
             tj["tok"].append(ft["tokens"]); tj["pm"].append(ft["pmask"])
