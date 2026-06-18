@@ -1,0 +1,1 @@
+Folder with top-lb guys submissions and ideas from other competitions

@@ -28,6 +28,11 @@ vladkoch_research/
   results/
     experiments_vast.csv   5090 BC + RL gate rows (the main table)
     experiments_local.csv  3060 BC rows
+  reference/             <- inputs (not my code)
+    orbit-wars/            competition game spec (README, agents.md, starter main.py)
+    top_lb_others/         scraped top-LB competitor write-ups + comment threads
+  CLAUDE.md              <- project coding guidelines (moved from repo root for a clean tree;
+                            note: no longer auto-loaded as root project-instructions)
 ```
 
 ## Depends on (repo root, shared infra — modified by me)
