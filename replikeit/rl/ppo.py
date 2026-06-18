@@ -21,6 +21,7 @@ import argparse
 import copy
 import math
 import os
+import random
 import sys
 import time
 
@@ -152,6 +153,27 @@ def sample_turn(logits_i, smask, sample=True):
     return chosen, logp_src, float(ent_s.mean().item())
 
 
+def net_agent(net, dev, ms, defend=1.5):
+    """Wrap a (frozen) net as an agent(obs, config) callable -> for PFSP snapshot
+    opponents. argmax policy + defensive reserve (same as the gate)."""
+    def agent(observation, configuration=None):
+        st = state_from_obs(observation)
+        se = int(observation["player"])
+        logits, frac, _v, fts = eval_policy(net, [(st, se)], dev)
+        chosen, _lp, _e = sample_turn(logits[0].float().cpu(), fts[0]["smask"], sample=False)
+        return materialize(st, se, chosen, frac[0].float().cpu().numpy(), fts[0], ms, defend)
+    return agent
+
+
+def snapshot_net(net, cfg, dev):
+    snap = BCPolicy(**cfg).to(dev)
+    snap.load_state_dict(net.state_dict())
+    snap.eval()
+    for p in snap.parameters():
+        p.requires_grad_(False)
+    return snap
+
+
 def compute_gae(rews, vals, gamma=0.997, lam=0.95):
     """rews[T], vals[T+1] (bootstrap 0 at terminal) -> adv[T], ret[T]."""
     adv = np.zeros(len(rews), np.float32)
@@ -263,10 +285,10 @@ def rollout_selfplay(net, init_states, max_steps, dev, ms, shape_w):
 
 
 @torch.no_grad()
-def rollout_vs_agent(net, init_states, opp_agent, max_steps, dev, ms, shape_w, opp_seat=1):
-    """Learner (seat 1-opp_seat) = current net (sampling) vs a fixed callable
-    opponent. Collects only learner transitions. Anti-orthogonality: training vs
-    the producer directly teaches beating its specific defensive style."""
+def rollout_vs_agent(net, init_states, opp_agents, max_steps, dev, ms, shape_w, opp_seat=1):
+    """Learner (seat 1-opp_seat) = current net (sampling) vs per-game callable
+    opponents (opp_agents[g]). Collects only learner transitions. Returns the buf
+    plus per-game win flags (for PFSP opponent weighting)."""
     n = len(init_states)
     le = 1 - opp_seat
     states = [copy.deepcopy(s) for s in init_states]
@@ -288,7 +310,7 @@ def rollout_vs_agent(net, init_states, opp_agent, max_steps, dev, ms, shape_w, o
             chosen, logp, _e = sample_turn(logits_c[k], ft["smask"], sample=True)
             mv_le = materialize(states[g], le, chosen, frac_c[k], ft, ms)
             try:
-                mv_opp = opp_agent(obs_view(states[g], opp_seat), cfg) or []
+                mv_opp = opp_agents[g](obs_view(states[g], opp_seat), cfg) or []
             except Exception:  # noqa: BLE001
                 mv_opp = []
             acts = [None, None]; acts[le] = mv_le; acts[opp_seat] = mv_opp
@@ -305,10 +327,12 @@ def rollout_vs_agent(net, init_states, opp_agent, max_steps, dev, ms, shape_w, o
             if states[g]["step"] >= max_steps or not _alive(states[g], le) or not _alive(states[g], opp_seat):
                 done[g] = True
     buf = {"tok": [], "pm": [], "gv": [], "chosen": [], "sm": [], "adv": [], "ret": [], "logp": []}
-    wins = 0
+    wins = 0; wins_per_game = []
     for g in range(n):
         sc = _score(states[g])
-        if sc[le] > sc[opp_seat]:
+        won = sc[le] > sc[opp_seat]
+        wins_per_game.append(won)
+        if won:
             wins += 1
         tj = traj[g]; T = len(tj["val"])
         if T == 0:
@@ -320,7 +344,8 @@ def rollout_vs_agent(net, init_states, opp_agent, max_steps, dev, ms, shape_w, o
             buf["tok"].append(tj["tok"][t]); buf["pm"].append(tj["pm"][t]); buf["gv"].append(tj["gv"][t])
             buf["chosen"].append(tj["chosen"][t]); buf["sm"].append(tj["sm"][t])
             buf["adv"].append(adv[t]); buf["ret"].append(ret[t]); buf["logp"].append(tj["logp"][t])
-    return buf, {"vs_opp_wr": wins / max(1, n), "n_trans": len(buf["tok"])}
+    return buf, {"vs_opp_wr": wins / max(1, n), "n_trans": len(buf["tok"]),
+                 "wins_per_game": wins_per_game}
 
 
 def merge_bufs(*bufs):
@@ -439,6 +464,8 @@ def main():
     ap.add_argument("--shape-w", type=float, default=0.02)
     ap.add_argument("--ent", type=float, default=0.01)
     ap.add_argument("--beta-kl", type=float, default=0.0, help="KL-to-BC anchor weight")
+    ap.add_argument("--snap-every", type=int, default=0, help="add a PFSP self-snapshot every N iters (0=off)")
+    ap.add_argument("--max-snaps", type=int, default=6)
     ap.add_argument("--gate-every", type=int, default=5)
     ap.add_argument("--gate-n", type=int, default=20)
     args = ap.parse_args()
@@ -459,10 +486,14 @@ def main():
         print(f"[ppo] KL-to-BC anchor beta={args.beta_kl}")
     ms = 6.0
 
-    prod_agent = None
+    # static league pool: kuni05 (producer-class) + frozen BC; PFSP self-snapshots
+    # grow as the policy improves (always a real challenge -> a learning gradient).
+    static_pool = []
     if args.prod_games > 0:
-        prod_agent = load_agent(args.league_opp)
-        print(f"[ppo] league opponent: {os.path.basename(args.league_opp)}")
+        static_pool.append(("kuni05", load_agent(args.league_opp)))
+        static_pool.append(("bc", net_agent(snapshot_net(net, ck["cfg"], dev), dev, ms)))
+        print(f"[ppo] league: kuni05 + frozen-BC + PFSP snaps (every {args.snap_every})")
+    snapshots = []   # (name, callable)
 
     base = gate_vs_producer(net, dev, ms, n=args.gate_n)
     print(f"[ppo] iter0 gate WR vs producer = {base:.3f}")
@@ -473,9 +504,13 @@ def main():
         states = fresh_states(args.games, seed0=1000 + it * args.games)
         buf, st = rollout_selfplay(net, states, args.max_steps, dev, ms, args.shape_w)
         vs_wr = -1.0
-        if prod_agent is not None and args.prod_games > 0:
+        if args.prod_games > 0:
+            pool = static_pool + snapshots
+            weights = [1.0, 1.0][:len(static_pool)] + [2.0] * len(snapshots)
+            pick = random.choices(range(len(pool)), weights=weights, k=args.prod_games)
+            opp_agents = [pool[i][1] for i in pick]
             pstates = fresh_states(args.prod_games, seed0=500000 + it * args.prod_games)
-            pbuf, pst = rollout_vs_agent(net, pstates, prod_agent, args.max_steps, dev, ms, args.shape_w)
+            pbuf, pst = rollout_vs_agent(net, pstates, opp_agents, args.max_steps, dev, ms, args.shape_w)
             buf = merge_bufs(buf, pbuf); vs_wr = pst["vs_opp_wr"]
         net.train()
         info = ppo_update(net, opt, buf, dev, ent_coef=args.ent,
@@ -493,6 +528,11 @@ def main():
                            os.path.join(MODELS, f"{args.out}.pt"))
                 line += " *"
         print(line, flush=True)
+        if args.snap_every and it % args.snap_every == 0:
+            snapshots.append((f"snap{it}", net_agent(snapshot_net(net, ck["cfg"], dev), dev, ms)))
+            if len(snapshots) > args.max_snaps:
+                snapshots.pop(0)
+            print(f"[ppo]   + PFSP snapshot (pool now {len(static_pool)+len(snapshots)})", flush=True)
     print(f"[ppo] best gate WR vs producer = {best:.3f}")
 
 
