@@ -9,3 +9,6 @@ iter	timestamp	model	data	params	composite	wr2p	place4p	notes
 -	2026-06-18	bc_v3	v1	-	0.6050	0.516	0.694	v3_def3.0: r>=1300 d192L4 ep22 lw4.0 def3.0 nb0.0 acc=- | kuni05_1240:0.38 penguin:0.62 roman:0.88 roman_strong:0.25 safar1:0.38 shuming:0.62 suneet:0.38 vickimar:0.62
 -	2026-06-18	bc_v4	v2	-	0.6797	0.609	0.750	v4_big: r>=1300.0 d256L5 ep28 lw4.0 def2.0 nb0.0 acc=0.4894 | kuni05_1240:0.12 penguin:0.75 roman:0.88 roman_strong:0.25 safar1:0.62 shuming:0.75 suneet:0.62 vickimar:0.88
 -	2026-06-18	bc_v4	v1	-	0.6723	0.602	0.743	v4hn_def1.5: r>=1300 d192L4 ep22 lw4.0 def1.5 nb0.0 acc=- | kuni05_1240:0.31 penguin:0.62 roman:0.88 roman_strong:0.31 safar1:0.62 shuming:0.75 suneet:0.56 vickimar:0.75
+-	2026-06-18	bc_v5	v3	-	0.6829	0.625	0.741	v5_scaled: r>=1300.0 d256L6 ep32 lw4.0 def2.0 nb0.0 acc=0.4592 | kuni05_1240:0.25 penguin:0.75 roman:0.83 roman_strong:0.42 safar1:0.92 shuming:0.67 suneet:0.50 vickimar:0.67
+-	2026-06-18	bc_v5	v1	-	0.7135	0.644	0.783	v5hn_def1.5: r>=1300 d192L4 ep22 lw4.0 def1.5 nb0.0 acc=- | kuni05_1240:0.40 penguin:0.80 roman:0.80 roman_strong:0.40 safar1:0.75 shuming:0.75 suneet:0.55 vickimar:0.70
+-	2026-06-18	bc_v5	v1	-	0.7028	0.650	0.756	v5hn_def2.0: r>=1300 d192L4 ep22 lw4.0 def2.0 nb0.0 acc=- | kuni05_1240:0.35 penguin:0.65 roman:0.90 roman_strong:0.40 safar1:0.80 shuming:0.80 suneet:0.60 vickimar:0.70

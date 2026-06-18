@@ -40,11 +40,15 @@ class BCPolicy(nn.Module):
         self.geo = nn.Sequential(nn.Linear(3, 16), nn.GELU(), nn.Linear(16, 1))
         self.frac = nn.Sequential(nn.Linear(d_model, d_model // 2), nn.GELU(),
                                   nn.Linear(d_model // 2, 1))
+        # value head (used by PPO; absent from BC checkpoints -> loads strict=False)
+        self.value_head = nn.Sequential(nn.Linear(d_model, d_model // 2), nn.GELU(),
+                                        nn.Linear(d_model // 2, 1))
 
-    def forward(self, tokens, pmask, gvec):
+    def forward(self, tokens, pmask, gvec, return_value=False):
         """tokens[B,P,DP] pmask[B,P] gvec[B,DG] ->
         logits[B,P,P+1]  (per source: P target slots + NOOP at index P)
         frac[B,P]        (sigmoid launched fraction, per source)
+        value[B]         (only if return_value=True; tanh win-margin estimate)
         """
         B, P, _ = tokens.shape
         x = self.tok(tokens)                       # [B,P,d]
@@ -74,6 +78,9 @@ class BCPolicy(nn.Module):
         noop = self.noop(e)                         # [B,P,1]
         logits = torch.cat([tlogit, noop], -1)      # [B,P,P+1]
         frac = torch.sigmoid(self.frac(e)).squeeze(-1)  # [B,P]
+        if return_value:
+            value = torch.tanh(self.value_head(h[:, 0, :])).squeeze(-1)  # [B]
+            return logits, frac, value
         return logits, frac
 
 

@@ -47,3 +47,41 @@ transformer + pointer + frac heads) -> `train.py` (GPU, ml_env) ->
 - it1 bc_v1 (377g, 1.3M, r>=1300): composite 0.372 (2p WR 0.078)
 - diagnosis: seat asymmetry (seat1 goes inert, 0 moves/turn) + over-send
   (avgFrac ~0.9 -> expand-then-wipe) => added geometric canonicalisation (it2).
+- it2 bc_v2 (+canon): 0.418
+- **it3 bc_v3 (+fleet/threat awareness): 0.581** (def0); +defensive reserve:
+  def1.5=0.658, def2.5=0.666 (2p WR 0.59, beats 1240 producer). THE unlock —
+  the model was blind to in-flight fleets.
+- it4 bc_v4 (d256/L5, 244k samples, def2.0): **composite 0.680**, acc 0.489.
+  Packaged self-contained -> submissions/svbc_v1 (parity 0.6797).
+
+## Ladder submission
+- 2026-06-18: svbc_v1 submitted (defend 2.0). Ground-truth test of whether the
+  diverse-pool composite transfers. Warning baseline: team's exp2i BC had offline
+  val F1 0.787 but **ladder 430** — offline != ladder; our composite is a
+  real-engine multi-opp proxy (stronger), but unproven for BC until this lands.
+
+## LADDER GROUND TRUTH (the decisive result)
+- **svbc_v1 (composite 0.68 local) -> ladder 632.7.** +200 over the team's prior
+  BC (exp2i 430) but ~600 BELOW the heuristic floor (~1230).
+- **The diverse-pool composite massively OVER-predicts the ladder.** My 8-bot
+  scraped pool (1100-1240) is too weak/narrow; beating it != ladder rank. This
+  is the team's "calibrated proxy = mirage" law, now confirmed for BC too.
+- Implication: only the ladder (or a HARD pool of strong bots) is trustworthy.
+  Pure BC at my scale (~300k states, 4M params) is NOT ladder-competitive vs
+  heuristics. vkhydras hit top-20 with BC at ~100x the data (28M states) — the
+  gap is scale, which 429 limits + time block.
+- **Highest-value use of this BC = RL warm-start** (repo verdict + forum): it
+  beats the producer ~0.5 locally, clearing the RL launchpad bar (>=0.30), so it
+  gives the team's RL a real start vs the 0.0-from-random stall.
+
+## Search layer (sim.py rollout)
+- Adaptive-defend rollout search (pick best defend per turn by 1-ply opponent-
+  pass rollout): local composite 0.714 -> 0.749, ~31ms/turn, survives full games
+  (no wipes). Robustness may transfer better than raw policy — test by submitting.
+
+## Next levers (in order)
+1. Scale corpus to ~4000 games (~1M samples) + bigger model (in progress).
+2. Re-tune defend (high-n) on the scaled model.
+3. If gap to gold remains: **value head + 1-ply search** (the #1 bot's edge; the
+   documented way to *surpass* a clone). Needs loser data for value + a fast
+   1-step sim (repo sim.py). Gate decision on the svbc_v1 ladder result.
