@@ -19,7 +19,7 @@ import torch.nn.functional as F
 
 from .features import DP, DG
 
-NEG = -1e9
+NEG = -1e4   # fp16-safe mask (-1e9 overflows Half under AMP); still ~0 prob after softmax
 
 
 class BCPolicy(nn.Module):

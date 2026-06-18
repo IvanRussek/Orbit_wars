@@ -91,6 +91,8 @@ def main():
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.wd)
     sched = torch.optim.lr_scheduler.OneCycleLR(
         opt, max_lr=args.lr, epochs=args.epochs, steps_per_epoch=len(trl))
+    _amp = os.environ.get("AMP", "1") == "1"
+    scaler = torch.cuda.amp.GradScaler(enabled=_amp)
 
     os.makedirs(MODELS, exist_ok=True)
     best = -1.0
@@ -101,12 +103,15 @@ def main():
         for tokens, pmask, smask, gvec, tgt, frac in trl:
             tokens, pmask, smask, gvec, tgt, frac = [x.to(dev, non_blocking=True) for x in
                                                      (tokens, pmask, smask, gvec, tgt, frac)]
-            logits, fpred = model(tokens, pmask, gvec)
-            t_loss, f_loss = policy_loss(logits, fpred, tgt, frac, smask, args.launch_w)
-            loss = t_loss + args.frac_w * f_loss
-            opt.zero_grad(); loss.backward()
+            opt.zero_grad()
+            with torch.autocast("cuda", enabled=_amp):
+                logits, fpred = model(tokens, pmask, gvec)
+                t_loss, f_loss = policy_loss(logits, fpred, tgt, frac, smask, args.launch_w)
+                loss = t_loss + args.frac_w * f_loss
+            scaler.scale(loss).backward()
+            scaler.unscale_(opt)
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            opt.step(); sched.step(); run += loss.item()
+            scaler.step(opt); scaler.update(); sched.step(); run += loss.item()
         m = evaluate(model, val, dev, args.launch_w)
         flag = ""
         if m["acc_launch"] > best:

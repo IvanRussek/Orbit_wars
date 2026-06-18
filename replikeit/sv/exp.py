@@ -42,6 +42,7 @@ def main():
     ap.add_argument("--lr", type=float, default=4e-4)
     ap.add_argument("--launch-w", type=float, default=4.0)
     ap.add_argument("--max-step", type=int, default=0)
+    ap.add_argument("--dropout", type=float, default=0.1)
     # infer knobs
     ap.add_argument("--defend", type=float, default=0.0)
     ap.add_argument("--noop-bias", type=float, default=0.0)
@@ -64,7 +65,7 @@ def main():
                   "--d-model", str(args.d_model), "--layers", str(args.layers),
                   "--ff", str(args.ff), "--epochs", str(args.epochs),
                   "--lr", str(args.lr), "--launch-w", str(args.launch_w),
-                  "--max-step", str(args.max_step)], env)
+                  "--max-step", str(args.max_step), "--dropout", str(args.dropout)], env)
         for line in tr.stdout.splitlines():
             if "best acc_launch" in line:
                 acc = line.split("best acc_launch=")[1].split()[0]
