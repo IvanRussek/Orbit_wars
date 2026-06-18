@@ -31,17 +31,23 @@ _NET = None; _LAG = None; _PROD = None; _TORCH = None
 
 def _load_bc(path):
     ck = torch.load(path, map_location="cpu", weights_only=False)
-    m = BCPolicy(**ck["cfg"]); m.load_state_dict(ck["state"]); m.eval()
+    m = BCPolicy(**ck["cfg"])
+    m.load_state_dict(ck["state"], strict=False)  # BC ckpts lack value_head -> fresh critic
+    m.eval()
     return m, ck["cfg"]
 
 
 def _load_producer():
     import importlib.util
-    pp = os.path.join(ROOT, "opponents", os.environ.get("OPP", "safar1") + ".py")
+    opp = os.environ.get("OPP", "safar1")
+    pp = os.path.join(ROOT, "opponents", opp + ".py")
     if not os.path.exists(pp):
         return None
-    spec = importlib.util.spec_from_file_location("opp_mod", pp)
-    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    modname = "opp_" + opp.replace("-", "_").replace(".", "_")
+    spec = importlib.util.spec_from_file_location(modname, pp)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[modname] = mod   # register BEFORE exec so dataclasses/typing resolve their own module
+    spec.loader.exec_module(mod)
     return mod
 
 
@@ -63,11 +69,14 @@ def _pc(planets, fleets, me):
     return 4 if mx >= 2 else 2
 
 
-def _fwd(net, state, me, pc):
+def _fwd(net, state, me, pc, with_value=False):
     ft = featurize({**state, "player": me}, me, pc)
     t = _TORCH.tensor(ft["tokens"]).unsqueeze(0)
     pm = _TORCH.tensor(ft["pmask"]).unsqueeze(0)
     g = _TORCH.tensor(ft["gvec"]).unsqueeze(0)
+    if with_value:
+        logits, frac, value = net(t, pm, g, return_value=True)
+        return logits[0], frac[0], ft, float(value[0])
     logits, frac = net(t, pm, g)
     return logits[0], frac[0], ft
 
@@ -140,12 +149,12 @@ def _gen_episode(seed):
         if _elim(state, 0) or _elim(state, 1):
             break
         pc = _pc(state["planets"], state["fleets"], 0)
-        lg, fr, ft = _fwd(_NET, state, 0, pc)
+        lg, fr, ft, val = _fwd(_NET, state, 0, pc, with_value=True)
         a0, Y, lp = _sample(lg, fr, ft, state, 0, av, ms, rng, temp)
         if (Y != IGN).any():
             m = _margin(state, 0)
             phi = max(-1.0, min(1.0, (abs(m) ** 0.5) * (1.0 if m >= 0 else -1.0) / scale))
-            rec.append((ft["tokens"], ft["pmask"], ft["gvec"], Y, lp, phi))
+            rec.append((ft["tokens"], ft["pmask"], ft["gvec"], Y, lp, phi, val))
         if use_prod:
             a1 = _prod_move(state, 1)
         else:
@@ -153,23 +162,24 @@ def _gen_episode(seed):
             a1, _, _ = _sample(lg1, fr1, ft1, state, 1, av, ms, rng, float(os.environ.get("LAG_TEMP", "0.8")))
         S.step(state, [a0, a1], 2)
 
+    # terminal reward in [-1,1] (win/draw/loss) to match the tanh value head
     if _elim(state, 0):
-        R = 0.0
+        R = -1.0
     elif _elim(state, 1):
         R = 1.0
     else:
-        m = _margin(state, 0); R = 1.0 if m > 0 else (0.5 if m == 0 else 0.0)
+        m = _margin(state, 0); R = 1.0 if m > 0 else (0.0 if m == 0 else -1.0)
     T = len(rec); traj = []
-    for i, (tok, pm, gv, Y, lp, phi) in enumerate(rec):
+    for i, (tok, pm, gv, Y, lp, phi, val) in enumerate(rec):
         r_step = shape_c * (gamma * rec[i + 1][5] - phi) if i < T - 1 else R
-        traj.append((tok, pm, gv, Y, lp, np.float32(r_step)))
+        traj.append((tok, pm, gv, Y, lp, np.float32(r_step), np.float32(val)))
     return ([traj] if traj else [], float(R))
 
 
 def _gen_batch(net_pt, lag_pt, n, jobs, seed0):
     from multiprocessing import Pool
     seeds = list(range(seed0, seed0 + n))
-    Tk, Pm, Gv, Ys, LP, Rs = [], [], [], [], [], []; bounds = []; rsum = 0.0; rn = 0
+    Tk, Pm, Gv, Ys, LP, Rs, Vs = [], [], [], [], [], [], []; bounds = []; rsum = 0.0; rn = 0
     with Pool(jobs, initializer=_init, initargs=(net_pt, lag_pt)) as pool:
         for res in pool.imap_unordered(_gen_episode, seeds, chunksize=2):
             if not res:
@@ -177,13 +187,15 @@ def _gen_batch(net_pt, lag_pt, n, jobs, seed0):
             trajs, r0 = res; rsum += r0; rn += 1
             for traj in trajs:
                 start = len(Ys)
-                for (tok, pm, gv, Y, lp, r) in traj:
-                    Tk.append(tok); Pm.append(pm); Gv.append(gv); Ys.append(Y); LP.append(lp); Rs.append(r)
+                for (tok, pm, gv, Y, lp, r, v) in traj:
+                    Tk.append(tok); Pm.append(pm); Gv.append(gv); Ys.append(Y)
+                    LP.append(lp); Rs.append(r); Vs.append(v)
                 bounds.append((start, len(traj)))
     if not Ys:
         return None
     return (np.stack(Tk), np.stack(Pm), np.stack(Gv), np.asarray(Ys, np.int64),
-            np.asarray(LP, np.float32), np.asarray(Rs, np.float32), bounds, rsum, rn)
+            np.asarray(LP, np.float32), np.asarray(Rs, np.float32),
+            np.asarray(Vs, np.float32), bounds, rsum, rn)
 
 
 def _gae(R, V, bounds, gamma, lam):
@@ -215,30 +227,29 @@ def train_loop(init_pt, out_prefix, iters, n_games, jobs, seed0=424000):
         batch = _gen_batch(cur, lag, n_games, jobs, seed0 + it * n_games)
         if batch is None:
             print(f"it{it}: no data", flush=True); continue
-        Tk, Pm, Gv, Y, LP, R, bounds, rsum, rn = batch
-        wr = rsum / max(1, rn); n = len(Y)
+        Tk, Pm, Gv, Y, LP, R, V, bounds, rsum, rn = batch
+        wr = (rsum / max(1, rn) + 1.0) / 2.0; n = len(Y)   # R in [-1,1] -> ~winrate
         launch = float(((Y >= 0) & (Y < P_MAX)).mean())
-        net.eval()
-        with torch.no_grad():
-            # value baseline from the teacher's frac? BCPolicy has no value head -> use return-to-go MC baseline
-            pass
-        # simple MC advantage (no value head): advantage = discounted return per step - batch mean
-        ret = np.zeros(n, np.float32)
-        for (s, L) in bounds:
-            g = 0.0
-            for i in range(L - 1, -1, -1):
-                g = R[s + i] + gamma * g; ret[s + i] = g
-        adv = ret - ret.mean(); adv = adv / (adv.std() + 1e-6)
-        tT, tP, tG, tY, tLP, tA = (torch.tensor(Tk), torch.tensor(Pm), torch.tensor(Gv),
-                                   torch.tensor(Y), torch.tensor(LP), torch.tensor(adv))
-        net.train(); st = (0, 0, 0)
+        # GAE(lambda) bootstrapped on the rollout value head: state-conditioned
+        # baseline + 21-tick effective horizon -> fixes the state-blind MC baseline
+        # (scalar batch-mean) that systematically miscredited by game outcome.
+        adv = _gae(R, V, bounds, gamma, lam)
+        ret = adv + V                                       # lambda-return = value target
+        ev = 1.0 - float(np.var(ret - V) / (np.var(ret) + 1e-8))  # critic explained-variance
+        adv = (adv - adv.mean()) / (adv.std() + 1e-6)       # normalize advantages only
+        tT, tP, tG, tY, tLP, tA, tR = (torch.tensor(Tk), torch.tensor(Pm), torch.tensor(Gv),
+                                       torch.tensor(Y), torch.tensor(LP), torch.tensor(adv),
+                                       torch.tensor(ret))
+        vf_c = float(os.environ.get("VF_C", "0.5"))
+        net.train(); st = (0, 0, 0, 0)
         for ep in range(epochs):
             perm = torch.randperm(n)
             for i in range(0, n, bs):
                 b = perm[i:i + bs]
-                T_, P_, G_, Y_, OLP, A_ = (tT[b].to(dev), tP[b].to(dev), tG[b].to(dev),
-                                           tY[b].to(dev), tLP[b].to(dev), tA[b].to(dev))
-                logits, _ = net(T_, P_, G_)
+                T_, P_, G_, Y_, OLP, A_, R_ = (tT[b].to(dev), tP[b].to(dev), tG[b].to(dev),
+                                               tY[b].to(dev), tLP[b].to(dev), tA[b].to(dev),
+                                               tR[b].to(dev))
+                logits, _, value = net(T_, P_, G_, return_value=True)
                 logp = torch.log_softmax(logits, -1)
                 src = (Y_ != IGN).float(); ysrc = Y_.clamp(min=0)
                 new_lp = (logp.gather(-1, ysrc.unsqueeze(-1)).squeeze(-1) * src).sum(1)
@@ -251,14 +262,17 @@ def train_loop(init_pt, out_prefix, iters, n_games, jobs, seed0=424000):
                 with torch.no_grad():
                     tl, _ = teacher(T_, P_, G_); tlp = torch.log_softmax(tl, -1); tp = tlp.exp()
                 kl = (((tp * (tlp - logp)).sum(-1)) * src).sum(1).mean()
-                loss = pol_scale * pol - ent_c * ent + kl_c * kl
+                vloss = torch.nn.functional.smooth_l1_loss(value, R_.clamp(-1, 1))
+                if not torch.isfinite(vloss):
+                    vloss = value.new_zeros(())
+                loss = pol_scale * pol - ent_c * ent + kl_c * kl + vf_c * vloss
                 opt.zero_grad(); loss.backward(); torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0); opt.step()
-                st = (float(pol.detach()), float(ent.detach()), float(kl.detach()))
+                st = (float(pol.detach()), float(ent.detach()), float(kl.detach()), float(vloss.detach()))
         if (it + 1) % lag_every == 0:
             torch.save({"state": net.state_dict(), "cfg": cfg}, lag)
         torch.save({"state": net.state_dict(), "cfg": cfg}, out_prefix + ".pt")
         print(f"it{it}: states={n} launch={launch:.3f} WR_lag={wr:.3f} | pol={st[0]:.3f} ent={st[1]:.3f} "
-              f"kl={st[2]:.3f} {time.time()-t0:.0f}s", flush=True)
+              f"kl={st[2]:.3f} vl={st[3]:.3f} ev={ev:+.2f} {time.time()-t0:.0f}s", flush=True)
     print("DONE ->", out_prefix + ".pt", flush=True)
 
 

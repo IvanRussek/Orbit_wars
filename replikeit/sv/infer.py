@@ -48,7 +48,7 @@ class BCAgent:
                  rollout=14):
         ck = torch.load(ckpt_path, map_location=device, weights_only=False)
         self.model = BCPolicy(**ck["cfg"]).to(device)
-        self.model.load_state_dict(ck["state"])
+        self.model.load_state_dict(ck["state"], strict=False)  # tolerate value_head absence
         self.model.eval()
         self.device = device
         self.noop_bias = noop_bias        # add to NOOP logit at infer (>0 = calmer)
@@ -57,7 +57,10 @@ class BCAgent:
         self.search = search              # rollout-pick the best defend level per turn
         self.search_defends = search_defends
         self.rollout = rollout            # sim steps to look ahead
-        torch.set_num_threads(1)
+        # Deployment runs ONE game/turn -> use cores for the forward (a 25M net is
+        # ~180-360ms single-thread vs ~60-120ms multi). Local bench/selfplay run
+        # many games/box -> set SVBC_THREADS=1 there to avoid oversubscription.
+        torch.set_num_threads(int(os.environ.get("SVBC_THREADS", "4")))
 
     @torch.no_grad()
     def _decide(self, obs, config):
@@ -69,7 +72,7 @@ class BCAgent:
         av = float(obs.get("angular_velocity", 0.03))
         ms = _ship_speed(config)
 
-        ft = featurize(obs, me, pc)
+        ft = featurize(obs, me, pc, ms=ms)   # threat ETAs at the real ship speed
         tokens = torch.from_numpy(ft["tokens"]).unsqueeze(0).to(self.device)
         pmask = torch.from_numpy(ft["pmask"]).unsqueeze(0).to(self.device)
         gvec = torch.from_numpy(ft["gvec"]).unsqueeze(0).to(self.device)

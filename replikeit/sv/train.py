@@ -70,6 +70,8 @@ def main():
     ap.add_argument("--heads", type=int, default=4)
     ap.add_argument("--ff", type=int, default=256)
     ap.add_argument("--dropout", type=float, default=0.1)
+    ap.add_argument("--pair-bias", action="store_true",
+                    help="richer per-(src,tgt) pointer bias derived from tokens")
     ap.add_argument("--epochs", type=int, default=12)
     ap.add_argument("--bs", type=int, default=512)
     ap.add_argument("--lr", type=float, default=3e-4)
@@ -85,7 +87,8 @@ def main():
                      num_workers=4, pin_memory=True)
     val = DataLoader(va, batch_size=1024, shuffle=False, num_workers=2)
 
-    model = BCPolicy(args.d_model, args.layers, args.heads, args.ff, args.dropout).to(dev)
+    model = BCPolicy(args.d_model, args.layers, args.heads, args.ff, args.dropout,
+                     args.pair_bias).to(dev)
     nparam = sum(p.numel() for p in model.parameters())
     print(f"[train] params={nparam/1e6:.2f}M")
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.wd)
@@ -97,7 +100,7 @@ def main():
     os.makedirs(MODELS, exist_ok=True)
     best = -1.0
     cfg = dict(d_model=args.d_model, layers=args.layers, heads=args.heads,
-               ff=args.ff, dropout=args.dropout)
+               ff=args.ff, dropout=args.dropout, pair_bias=args.pair_bias)
     for ep in range(args.epochs):
         model.train(); t0 = time.time(); run = 0.0
         for tokens, pmask, smask, gvec, tgt, frac in trl:

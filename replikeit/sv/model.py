@@ -21,11 +21,20 @@ from .features import DP, DG
 
 NEG = -1e4   # fp16-safe mask (-1e9 overflows Half under AMP); still ~0 prob after softmax
 
+# pair-bias head: per-(source,target) features DERIVED from the per-planet tokens
+# (no stored dense P*P tensor -> no 288GB blowup at 9M states). Cols are the v1
+# base layout (present for every FEAT_V): src contributes its launchable mass,
+# tgt its owner-type (capture vs reinforce) / garrison / production / threat.
+PAIR_SRC_COLS = [9, 10, 11]                 # src: log-ships, ships, production
+PAIR_TGT_COLS = [0, 1, 2, 9, 10, 11, 14, 15, 16]  # tgt: owner3, ships2, prod, inc-enemy, inc-own, urgency
+
 
 class BCPolicy(nn.Module):
-    def __init__(self, d_model=128, layers=3, heads=4, ff=256, dropout=0.1):
+    def __init__(self, d_model=128, layers=3, heads=4, ff=256, dropout=0.1,
+                 pair_bias=False):
         super().__init__()
         self.d = d_model
+        self.pair_bias = pair_bias
         self.tok = nn.Sequential(nn.Linear(DP, d_model), nn.GELU(),
                                  nn.LayerNorm(d_model))
         self.glob = nn.Sequential(nn.Linear(DG, d_model), nn.GELU(),
@@ -37,7 +46,14 @@ class BCPolicy(nn.Module):
         self.q = nn.Linear(d_model, d_model)
         self.k = nn.Linear(d_model, d_model)
         self.noop = nn.Linear(d_model, 1)
-        self.geo = nn.Sequential(nn.Linear(3, 16), nn.GELU(), nn.Linear(16, 1))
+        if pair_bias:
+            # richer pointer bias: Δx,Δy,dist + src/tgt token features -> the
+            # pointer sees garrison/threat/owner of each (s,t) pair, not just q.k.
+            pf_in = 3 + len(PAIR_SRC_COLS) + len(PAIR_TGT_COLS)
+            self.pair = nn.Sequential(nn.Linear(pf_in, 32), nn.GELU(),
+                                      nn.Linear(32, 1))
+        else:
+            self.geo = nn.Sequential(nn.Linear(3, 16), nn.GELU(), nn.Linear(16, 1))
         self.frac = nn.Sequential(nn.Linear(d_model, d_model // 2), nn.GELU(),
                                   nn.Linear(d_model // 2, 1))
         # value head (used by PPO; absent from BC checkpoints -> loads strict=False)
@@ -63,11 +79,18 @@ class BCPolicy(nn.Module):
         k = self.k(e)                              # [B,P(tgt),d]
         attn = torch.einsum("bpd,bqd->bpq", q, k) / math.sqrt(self.d)  # [B,P,P]
 
-        # geometry bias from token x,y (cols 3,4 = x/100, y/100)
+        # pointer bias from token x,y (cols 3,4 = x/100, y/100) + optional pair feats
         pos = tokens[:, :, 3:5]                    # [B,P,2]
         d_st = pos.unsqueeze(2) - pos.unsqueeze(1)  # [B,P(src),P(tgt),2]
         dist = d_st.norm(dim=-1, keepdim=True)      # [B,P,P,1]
-        geo = self.geo(torch.cat([d_st, dist], -1)).squeeze(-1)  # [B,P,P]
+        if self.pair_bias:
+            src_f = tokens[:, :, PAIR_SRC_COLS]                       # [B,P,|src|]
+            tgt_f = tokens[:, :, PAIR_TGT_COLS]                       # [B,P,|tgt|]
+            src_b = src_f.unsqueeze(2).expand(B, P, P, src_f.shape[-1])  # broadcast over tgt
+            tgt_b = tgt_f.unsqueeze(1).expand(B, P, P, tgt_f.shape[-1])  # broadcast over src
+            geo = self.pair(torch.cat([d_st, dist, src_b, tgt_b], -1)).squeeze(-1)
+        else:
+            geo = self.geo(torch.cat([d_st, dist], -1)).squeeze(-1)  # [B,P,P]
         tlogit = attn + geo                         # [B,P(src),P(tgt)]
 
         # mask invalid targets: padded planets, and self (s==t)

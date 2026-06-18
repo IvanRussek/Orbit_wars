@@ -78,6 +78,16 @@ def _fleet_threats(planets, fleets, me, av, ms=6.0):
     return inc_en, inc_my, en_eta, my_eta, ticks
 
 
+def _ship_speed(obs):
+    """Fleet/ship speed from obs config (matches labels.py:40-41). Threat ETAs
+    MUST use the same speed the labels were computed at, else features and the
+    demonstrator's actions disagree whenever shipSpeed != the 6.0 default."""
+    cfg = obs.get("config") or {}
+    if isinstance(cfg, dict):
+        return float(cfg.get("shipSpeed", 6.0))
+    return float(getattr(cfg, "shipSpeed", 6.0))
+
+
 def _is_orbital(x, y, r):
     return math.hypot(x - CENTER, y - CENTER) + r < ROT_LIMIT
 
@@ -106,13 +116,19 @@ def _canon_rotation(obs: dict, me: int) -> float:
     return -k * (math.pi / 2.0)          # rotate home toward angle 0
 
 
-def featurize(obs: dict, me: int, pc: int):
-    """obs dict + seat -> padded entity-token arrays. Pure numpy/python."""
+def featurize(obs: dict, me: int, pc: int, ms: float = None):
+    """obs dict + seat -> padded entity-token arrays. Pure numpy/python.
+
+    ms = fleet/ship speed; if None it is read from obs["config"] (same source as
+    labels.py) so threat ETAs match the labels. Callers without config in obs
+    (selfplay state, default sim) get the 6.0 default."""
     planets = [p for p in obs.get("planets", []) if len(p) >= 7 and int(p[0]) >= 0]
     fleets = obs.get("fleets", []) or []
     step = int(obs.get("step", 0))
     av = float(obs.get("angular_velocity", 0.03))
-    inc_en, inc_my, en_eta, my_eta, ticks = _fleet_threats(planets, fleets, me, av)
+    if ms is None:
+        ms = _ship_speed(obs)
+    inc_en, inc_my, en_eta, my_eta, ticks = _fleet_threats(planets, fleets, me, av, ms)
     enemy_pos = [(float(p[2]), float(p[3])) for p in planets[:P_MAX]
                  if int(p[1]) != me and int(p[1]) >= 0] if FEAT_V >= 2 else []
     cset = set(obs.get("comet_planet_ids", []) or []) if FEAT_V >= 3 else set()

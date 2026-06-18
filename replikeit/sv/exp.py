@@ -43,6 +43,7 @@ def main():
     ap.add_argument("--launch-w", type=float, default=4.0)
     ap.add_argument("--max-step", type=int, default=0)
     ap.add_argument("--dropout", type=float, default=0.1)
+    ap.add_argument("--pair-bias", action="store_true")
     # infer knobs
     ap.add_argument("--defend", type=float, default=0.0)
     ap.add_argument("--noop-bias", type=float, default=0.0)
@@ -60,12 +61,15 @@ def main():
 
     acc = "-"
     if not args.skip_train:
-        tr = run([sys.executable, "-m", "replikeit.sv.train", "--data", args.data,
-                  "--out", args.out, "--min-rating", str(args.min_rating),
-                  "--d-model", str(args.d_model), "--layers", str(args.layers),
-                  "--ff", str(args.ff), "--epochs", str(args.epochs),
-                  "--lr", str(args.lr), "--launch-w", str(args.launch_w),
-                  "--max-step", str(args.max_step), "--dropout", str(args.dropout)], env)
+        train_cmd = [sys.executable, "-m", "replikeit.sv.train", "--data", args.data,
+                     "--out", args.out, "--min-rating", str(args.min_rating),
+                     "--d-model", str(args.d_model), "--layers", str(args.layers),
+                     "--ff", str(args.ff), "--epochs", str(args.epochs),
+                     "--lr", str(args.lr), "--launch-w", str(args.launch_w),
+                     "--max-step", str(args.max_step), "--dropout", str(args.dropout)]
+        if args.pair_bias:
+            train_cmd.append("--pair-bias")
+        tr = run(train_cmd, env)
         for line in tr.stdout.splitlines():
             if "best acc_launch" in line:
                 acc = line.split("best acc_launch=")[1].split()[0]
