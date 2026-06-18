@@ -35,9 +35,14 @@ matrix. Crucially the bias carries **FEASIBILITY** (reach/eta from the exact
 express, and which is the actual decision variable. ~20 lines, N<=32 so O(N^2) is free.
 
 `az_relpos.py` provides:
-- `compute_R(planets, av, me) -> [MAX_P,MAX_P,RF=8]`: per-pair [log-distance, sin/cos
-  bearing, sin/cos relative-orbital-phase, **reach** (solve_intercept sun-safe), net-ships
-  proxy]. The `reach` feature is the unlock vs plain geometry.
+- `compute_R(planets, av, me, comet_ids, comets) -> [MAX_P,MAX_P,RF=11]`: per-pair
+  [log-distance, sin/cos bearing, sin/cos relative-orbital-phase, **reach**
+  (solve_intercept sun-safe), net-ships proxy, base-offset] + **3 COMET features for
+  target=comet**: is_comet, tanh(remaining_life/50), capturable-before-expiry. The `reach`
+  feature is the geometry unlock; the comet features let the learned net exploit comets
+  (the producer break-evens on them via the no-seams wall, but a learned net isn't
+  no-seams-bound, so it can find when a comet is a real free-economy capture vs a departing
+  trap — the one place comets add value, see comet analysis below).
 - `make_net_relpos(...)`: AZNet with a multi-head pointer + `self.rel` MLP (R->per-head
   bias) added to the content scores. Same interface as `make_net` + an R arg in forward.
 

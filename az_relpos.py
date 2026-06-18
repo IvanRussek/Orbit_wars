@@ -24,24 +24,46 @@ except Exception:
 
 from orbital import solve_intercept
 
-RF = 8          # relative-pair feature dim
+RF = 11         # relative-pair feature dim (8 geometry/feasibility + 3 comet)
 CENTER = 50.0
 
 
-def compute_R(planets, av, me, max_p=MAX_P):
-    """Pairwise relative geometry, FEASIBILITY-AWARE. Returns [max_p, max_p, RF] float32.
+def _comet_life(comet_ids, comets):
+    """{planet_id: remaining_turns_on_board} from the comet groups' paths/path_index.
+    Comets are temporary (leave the board -> garrison lost), so 'remaining life' is the
+    decisive value signal: long-lived comet = worth capturing, short = a trap."""
+    life = {}
+    try:
+        cset = set(int(c) for c in (comet_ids or []))
+        for g in (comets or []):
+            pids = g.get("planet_ids", []); paths = g.get("paths", []); pidx = int(g.get("path_index", 0))
+            for k, pid in enumerate(pids):
+                if int(pid) in cset and k < len(paths):
+                    life[int(pid)] = max(0, len(paths[k]) - pidx)
+    except Exception:
+        pass
+    return life
+
+
+def compute_R(planets, av, me, max_p=MAX_P, comet_ids=None, comets=None):
+    """Pairwise relative geometry, FEASIBILITY-AWARE + COMET-AWARE. [max_p,max_p,RF] f32.
 
     R[i,j] for source planet i -> target planet j:
-      [ log1p(d)/4,            # multi-scale distance
-        sin(bear), cos(bear),  # absolute bearing i->j
-        sin(dphi), cos(dphi),  # relative orbital phase (i vs j around the sun)
-        reach,                 # 1 if solve_intercept finds a sun-safe interception (the unlock)
-        tanh((src_ships - tgt_ships)/20) ]   # rough net-ships-to-take proxy
-    Index axis = planet slot order (same as P/M). Pads to max_p.
+      [ log1p(d)/4, sin/cos bear, sin/cos dphi,   # geometry (relative, orbit-phase)
+        reach,                                     # solve_intercept sun-safe (the unlock)
+        tanh((src_ships - tgt_ships)/20),          # net-ships-to-take proxy
+        1.0,                                       # base-offset indicator
+        is_comet(j),                               # COMET: target is a comet
+        tanh(remaining_life(j)/50),                # COMET: turns before it leaves (value gate)
+        capturable_before_expiry(j) ]              # COMET: can reach it AND hold it (not a trap)
+    The learned net is NOT no-seams-bound (unlike the producer, which break-evens on comets),
+    so these let it decide WHEN a comet is a real free-economy capture vs a departing trap.
+    Pads to max_p.
     """
     P = planets[:max_p]
     n = len(P)
     R = np.zeros((max_p, max_p, RF), dtype=np.float32)
+    life = _comet_life(comet_ids, comets)
     for i in range(n):
         si = P[i]
         sx, sy, s_ships = si[2], si[3], si[5]
@@ -67,7 +89,14 @@ def compute_R(planets, av, me, max_p=MAX_P):
             R[i, j, 3] = math.sin(dphi); R[i, j, 4] = math.cos(dphi)
             R[i, j, 5] = reach
             R[i, j, 6] = math.tanh((s_ships - tj[5]) / 20.0)
-            R[i, j, 7] = 1.0   # bias/intercept indicator (lets the MLP learn a base offset)
+            R[i, j, 7] = 1.0
+            # --- comet features (target is a comet) ---
+            rem = life.get(int(tj[0]))
+            if rem is not None:
+                R[i, j, 8] = 1.0
+                R[i, j, 9] = math.tanh(rem / 50.0)
+                # rough reachable-before-expiry: travel time (d / ~mid-fleet-speed) < remaining life
+                R[i, j, 10] = 1.0 if (reach > 0.0 and (d / 3.0) < rem) else 0.0
     return R
 
 
@@ -126,8 +155,12 @@ if __name__ == "__main__":
     print(f"OK forward: logits={tuple(logits.shape)} (want {(B,N,N+1)}), "
           f"size={tuple(size.shape)} (want {(B,N)}), value={tuple(value.shape)} (want {(B,)}); "
           f"params={nparams}")
-    # compute_R smoke on a synthetic planet set
+    # compute_R smoke on a synthetic planet set, with a COMET (planet id 2)
     planets = [[0, 0, 30.0, 30.0, 2.0, 50, 3], [1, 1, 70.0, 70.0, 2.0, 40, 4],
-               [2, -1, 55.0, 20.0, 1.5, 10, 2]]
-    Rr = compute_R(planets, 0.03, me=0)
-    print(f"compute_R: shape={Rr.shape}, reach[0,2]={Rr[0,2,5]}, nonzero_pairs={(Rr.any(-1)).sum()}")
+               [2, -1, 55.0, 20.0, 1.0, 8, 1]]    # id 2 = the comet
+    comet_ids = [2]
+    comets = [{"planet_ids": [2], "paths": [[[0, 0]] * 40], "path_index": 10}]  # 30 turns of life left
+    Rr = compute_R(planets, 0.03, me=0, comet_ids=comet_ids, comets=comets)
+    print(f"compute_R: shape={Rr.shape} (RF={RF}), reach[0,2]={Rr[0,2,5]}, "
+          f"is_comet[0,2]={Rr[0,2,8]}, comet_life[0,2]={Rr[0,2,9]:.3f}, capturable[0,2]={Rr[0,2,10]}, "
+          f"is_comet[0,1](non-comet)={Rr[0,1,8]}")
