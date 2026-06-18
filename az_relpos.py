@@ -100,15 +100,17 @@ def compute_R(planets, av, me, max_p=MAX_P, comet_ids=None, comets=None):
     return R
 
 
-def make_net_relpos(torch, nn, d_model=64, nhead=4, layers=2):
+def make_net_relpos(torch, nn, d_model=64, nhead=4, layers=2, pf=PF, gf=GF):
     """AZNet + relative-attention bias on the pointer head. Same interface as
-    az_train.make_net but forward takes an extra R [B,N,N,RF]."""
+    az_train.make_net but forward takes an extra R [B,N,N,RF]. pf/gf parameterize the
+    feature dims so this drops onto EITHER az_train (PF=10) OR az_train3 (PF=20, the net
+    the RL loops az_pg4/az_pg5 use) — pass pf=az_train3.PF, gf=az_train3.GF for the RL stack."""
     dh = d_model // nhead
 
     class AZNetRel(nn.Module):
         def __init__(self):
             super().__init__()
-            self.embed = nn.Linear(PF + GF, d_model)
+            self.embed = nn.Linear(pf + gf, d_model)
             enc = nn.TransformerEncoderLayer(d_model, nhead, dim_feedforward=2 * d_model,
                                              batch_first=True, dropout=0.0)
             self.enc = nn.TransformerEncoder(enc, layers)
