@@ -17,7 +17,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 from orbital import first_collision, solve_intercept, ships_needed, orbital_radius, is_orbital, CENTER
 
-MAX_P = 32
+MAX_P = 40          # covers max planets (20-40); was 32 -> actor went passive on big maps (silent leak)
 PF = 20             # 13 (v2) + 7 (orbital is_orbital,vx,vy + cap_surplus,nearest_eta + largest_mine,enemy)
 GF = 8
 IGN = -100
@@ -106,14 +106,14 @@ def _glob_feats(planets, fleets, me, step):
                      ms / max(os_, 1.0) / 3.0, myfl / max(ms, 1.0), opfl / max(os_, 1.0)], dtype=np.float32)
 
 
-def make_net(torch, nn, d_model=64, nhead=4, layers=2):
+def make_net(torch, nn, d_model=64, nhead=4, layers=2, dropout=0.0, ff_mult=2):
     class AZNet(nn.Module):
         def __init__(self):
             super().__init__()
             self.embed = nn.Linear(PF + GF, d_model)
-            enc = nn.TransformerEncoderLayer(d_model, nhead, dim_feedforward=2 * d_model,
-                                             batch_first=True, dropout=0.0)
-            self.enc = nn.TransformerEncoder(enc, layers)
+            enc = nn.TransformerEncoderLayer(d_model, nhead, dim_feedforward=ff_mult * d_model,
+                                             batch_first=True, dropout=dropout)
+            self.enc = nn.TransformerEncoder(enc, layers, enable_nested_tensor=False)
             self.wq = nn.Linear(d_model, d_model); self.wk = nn.Linear(d_model, d_model)
             self.noop = nn.Sequential(nn.Linear(d_model, d_model), nn.ReLU(), nn.Linear(d_model, 1))
             self.size = nn.Sequential(nn.Linear(d_model, d_model), nn.ReLU(), nn.Linear(d_model, 1))

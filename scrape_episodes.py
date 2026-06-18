@@ -19,7 +19,7 @@ TOK = open(os.path.expanduser("~/.kaggle/access_token")).read().strip()
 H = {"Authorization": f"Bearer {TOK}", "Content-Type": "application/json"}
 API = "https://www.kaggle.com/api/i/competitions.EpisodeService/ListEpisodes"
 REPLAY = "https://www.kaggleusercontent.com/episodes/{}.json"
-SEEDS = [53429481, 53430128, 53431630, 53433062]  # our submissions
+SEEDS = [53686224, 53721898, 53721033, 53706717, 53664975]  # current subs (2026-06-15)
 THROTTLE = 0.25
 
 
@@ -99,6 +99,11 @@ def main():
             ascore = {}
             for a in agents:
                 ascore[a.get("index", 0)] = a.get("updatedScore") or 0
+            # per-seat game outcome (final reward: +1 win / -1 loss / 0 tie) for
+            # outcome-weighted BC ("learn from games that went well").
+            final = steps[-1] if steps else []
+            outc = {p: (final[p].get("reward") if p < len(final) and isinstance(final[p], dict) else None)
+                    for p in range(len(final))}
             # Kaggle replays store the action alongside the resulting state:
             # action[t + 1] is the move chosen from observation[t].
             for t in range(max(0, len(steps) - 1)):
@@ -111,8 +116,8 @@ def main():
                     act = next_cell.get("action")
                     if not obs.get("planets"):
                         continue
-                    samples.append({"score": ascore.get(p, 0), "sub": sub,
-                                    "state": snapshot(obs), "action": act})
+                    samples.append({"score": ascore.get(p, 0), "sub": sub, "eid": eid,
+                                    "won": outc.get(p), "state": snapshot(obs), "action": act})
             if n_dl % 10 == 0:
                 with open(out, "wb") as f:
                     pickle.dump(samples, f)

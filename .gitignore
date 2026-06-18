@@ -9,11 +9,17 @@ recordings/
 notebooks/
 notebooks_v2/
 cmaes4p/
+models_local/
+scrape_data/
+.claude/
+/results/
 *.npz
 *.pt
+*.pkl
 *.onnx
 *.so
 *.log
+*.tar.gz
 kaggle.json
 *.pem
 *.key
