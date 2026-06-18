@@ -48,7 +48,7 @@ class BCAgent:
                  rollout=14):
         ck = torch.load(ckpt_path, map_location=device, weights_only=False)
         self.model = BCPolicy(**ck["cfg"]).to(device)
-        self.model.load_state_dict(ck["state"])
+        self.model.load_state_dict(ck["state"], strict=False)  # value_head may be absent
         self.model.eval()
         self.device = device
         self.noop_bias = noop_bias        # add to NOOP logit at infer (>0 = calmer)
