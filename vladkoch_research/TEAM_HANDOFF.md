@@ -11,10 +11,16 @@ was set to **decay to 0** (`KL_DECAY`), so once it faded the policy drifted off-
 moving policy. (Toad-Brigade frozen-teacher trick.)
 
 ## 2. Proven PPO hypers on THIS game (Lin Myat Ko, forum 697725)
-`clip 0.2, ent_coef 0.05, gae_lambda 0.95, gamma 0.99, lr 3e-5 (warmup+cosine), num_envs 512,
-ppo_epochs 1`. Reward = terminal ±1 (margin-shaping only as an annealed early aid). Curriculum:
-short games (150 turns) → extend; dense score-diff shaping → anneal to sparse. (All wired in our
-`rl_league.py` as defaults.)
+`clip 0.2, gae_lambda 0.95, gamma 0.99, lr 3e-5 (warmup+cosine), num_envs 512, ppo_epochs 1`.
+Reward = terminal ±1 (margin-shaping only as an annealed early aid). Curriculum: short games
+(150 turns) → extend; dense score-diff shaping → anneal to sparse.
+
+**⚠ ent_coef CORRECTION (measured 2026-06-18): Lin Myat Ko's `ent_coef=0.05` is for FROM-SCRATCH
+RL — it is WRONG for a BC warm-start.** At 0.05 the entropy bonus (0.05×2.0≈0.10) dwarfs the KL
+anchor (≈0.018) → entropy inflates 1.0→2.0 over ~12 iters → policy drifts off the BC manifold into a
+narrow specialist → field-WR REGRESSED 0.43→**0.26**. With **`ent_coef=0.01, kl_floor=0.05,
+kl_c=0.15`** entropy stays controlled (0.92-1.06), kl tiny (0.025) over 16 iters — no drift. Use the
+LOW ent_coef when warm-starting from BC; raise only if the policy is over-anchored (kl stuck near 0).
 
 ## 3. The metric you must use (or you optimize a lie)
 Local **WR vs producer-mirror ANTI-correlates with the ladder (Spearman ~ -1)**. Gate vs a DIVERSE
