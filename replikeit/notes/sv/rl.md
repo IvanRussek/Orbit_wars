@@ -26,6 +26,22 @@ self-play PPO until it dominates the producer (user's submit bar = 0.95 WR).
 4. **Stabilizers added:** full 500-step games + kuni05 league + **KL-to-BC anchor**
    (Toad Brigade) + low lr (2e-5). This is the make-or-break run (`ppo_kl`).
 
+## VERDICT (4 configs tested)
+| config | gate vs producer | mechanism |
+|---|---|---|
+| pure self-play | 0.57 → 0.14 (collapse) | W1 orthogonality |
+| kuni-league (inert bug) | 0.6 → 0.5 (flat) | opponent crashed (1-arg) → no gradient |
+| kuni-league (fixed) | 0.65 → 0.55 (flat) | kuni too weak; BC already ~ handles it |
+| PFSP self-snapshots | 0.65 → 0.45 (decline), vsP 0.5→0.94 | snapshots = self-lineage → orthogonal again |
+
+**Robust finding:** self-play RL (any league of self-lineage + kuni) drifts AWAY
+from beating producer_v2s — the team's W1, reproduced 4 ways. The KL-to-BC anchor
+(β=0.5) stabilises (no NaN/collapse) but can't hold the producer WR vs the drift.
+To beat producer_v2s specifically you need IT in the rollout league (torch-slow:
+GPU 3%) + ~100M steps (mine: ~1M) + a comet-accurate sim (mine skips spawns).
+That is a multi-day, teammates'-RL-lane effort — now ENABLED by: a strong BC
+warm-start (clears the §8 launchpad), a fast sim env, and a stable PPO harness.
+
 ## Decision rule
 - Gate climbs toward 0.95 vs producer → submit candidate (with team go-ahead).
 - Gate won't hold → BC (0.5 vs producer, ladder 632) stays the deliverable + the
