@@ -24,3 +24,7 @@ kaggle.json
 *.pem
 *.key
 .DS_Store
+
+.env
+*.env
+vladkoch_research/arXiv-2301.01609v2/

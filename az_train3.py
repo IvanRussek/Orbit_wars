@@ -106,7 +106,67 @@ def _glob_feats(planets, fleets, me, step):
                      ms / max(os_, 1.0) / 3.0, myfl / max(ms, 1.0), opfl / max(os_, 1.0)], dtype=np.float32)
 
 
-def make_net(torch, nn, d_model=64, nhead=4, layers=2, dropout=0.0, ff_mult=2):
+def _make_net_pp(torch, nn, d_model, nhead, layers, dropout, ff_mult):
+    """PairPose AZNet: pair-wise relative positional encoding (the #12-validated lever).
+
+    Planets carry NO learned order (entity tokens) and the base net feeds only absolute
+    x,y, so it must re-derive every geometric relation from scratch. PairPose injects the
+    relative geometry (dx, dy, dist, sin/cos bearing) of every (i,j) pair as an additive,
+    per-head ATTENTION BIAS applied at every encoder layer (via the float `mask` arg) and
+    again on the source->target pointer. This grounds attention in the board geometry —
+    exactly the rope/pope-style relative encoding the #12 competitor confirmed works.
+    Forward signature identical to base AZNet so actor/trainer are unchanged.
+    """
+    class AZNetPP(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.nhead = nhead
+            self.embed = nn.Linear(PF + GF, d_model)
+            enc = nn.TransformerEncoderLayer(d_model, nhead, dim_feedforward=ff_mult * d_model,
+                                             batch_first=True, dropout=dropout)
+            self.enc = nn.TransformerEncoder(enc, layers, enable_nested_tensor=False)
+            self.pair = nn.Sequential(nn.Linear(5, 32), nn.GELU(), nn.Linear(32, nhead))  # per-head attn bias
+            self.pgeo = nn.Sequential(nn.Linear(5, 32), nn.GELU(), nn.Linear(32, 1))      # pointer geo bias
+            self.wq = nn.Linear(d_model, d_model); self.wk = nn.Linear(d_model, d_model)
+            self.noop = nn.Sequential(nn.Linear(d_model, d_model), nn.ReLU(), nn.Linear(d_model, 1))
+            self.size = nn.Sequential(nn.Linear(d_model, d_model), nn.ReLU(), nn.Linear(d_model, 1))
+            self.val = nn.Sequential(nn.Linear(d_model, d_model), nn.ReLU(), nn.Linear(d_model, 1))
+            self.scale = d_model ** -0.5
+
+        def _pair_feats(self, P):
+            xy = P[..., 0:2]                            # (B,N,2) normalized x,y
+            dxy = xy.unsqueeze(1) - xy.unsqueeze(2)     # (B,N,N,2): pos_j - pos_i  (rel of j seen from i)
+            dx = dxy[..., 0]; dy = dxy[..., 1]
+            dist = torch.sqrt(dx * dx + dy * dy + 1e-6)
+            ang = torch.atan2(dy, dx)
+            return torch.stack([dx, dy, dist, torch.sin(ang), torch.cos(ang)], -1)  # (B,N,N,5)
+
+        def forward(self, P, M, G):
+            B, N, _ = P.shape
+            x = torch.cat([P, G.unsqueeze(1).expand(B, N, G.shape[-1])], -1)
+            h = self.embed(x); pad = (M == 0)
+            pf = self._pair_feats(P)                                   # (B,N,N,5)
+            bias = self.pair(pf).permute(0, 3, 1, 2)                   # (B,nhead,N,N) attn bias
+            bias = bias.masked_fill(pad[:, None, None, :], -1e9)       # fold padded keys into the float mask
+            bias = bias.reshape(B * self.nhead, N, N).to(h.dtype)
+            h = self.enc(h, mask=bias)
+            q = self.wq(h); k = self.wk(h)
+            tgt = torch.einsum("bid,bjd->bij", q, k) * self.scale
+            tgt = tgt + self.pgeo(pf).squeeze(-1)                      # (B,N,N) pointer geo bias
+            eye = torch.eye(N, device=P.device, dtype=torch.bool).unsqueeze(0)
+            tgt = tgt.masked_fill(pad.unsqueeze(1) | eye, -1e9)
+            noop = self.noop(h)
+            logits = torch.cat([tgt, noop], -1)
+            size = torch.sigmoid(self.size(h)).squeeze(-1)
+            hm = (h * M.unsqueeze(-1)).sum(1) / M.sum(1, keepdim=True).clamp(min=1)
+            value = torch.sigmoid(self.val(hm)).squeeze(-1)
+            return logits, size, value
+    return AZNetPP()
+
+
+def make_net(torch, nn, d_model=64, nhead=4, layers=2, dropout=0.0, ff_mult=2, arch="base"):
+    if arch == "pp":
+        return _make_net_pp(torch, nn, d_model, nhead, layers, dropout, ff_mult)
     class AZNet(nn.Module):
         def __init__(self):
             super().__init__()

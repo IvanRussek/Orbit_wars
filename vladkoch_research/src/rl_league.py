@@ -209,9 +209,16 @@ def train_loop(init_pt, out_prefix, iters, eps_per_iter, jobs, seed0):
     import torch, torch.nn as nn
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     tea_pt = os.environ.get("TEACHER", init_pt); opp_names = os.environ.get("OPP", "producer_v2s")
-    kl_c0 = float(os.environ.get("KL_C", "0.1")); kl_decay = float(os.environ.get("KL_DECAY", "0.97"))
-    ent_c = float(os.environ.get("ENT_C", "0.01")); val_c = float(os.environ.get("VAL_C", "0.5"))
-    lr = float(os.environ.get("LR", "1e-4")); epochs = int(os.environ.get("EPOCHS", "2"))
+    kl_c0 = float(os.environ.get("KL_C", "0.1")); kl_decay = float(os.environ.get("KL_DECAY", "0.98"))
+    kl_floor = float(os.environ.get("KL_FLOOR", "0.03"))   # never let the BC anchor decay to 0 (the collapse fix)
+    ent_c = float(os.environ.get("ENT_C", "0.05")); val_c = float(os.environ.get("VAL_C", "0.5"))  # ent 0.05 = Lin Myat Ko
+    lr = float(os.environ.get("LR", "3e-5")); epochs = int(os.environ.get("EPOCHS", "2"))  # lr 3e-5 = Lin Myat Ko proven
+    # Curriculum (Lux/Toad-Brigade recipe): short games first then extend; dense score-diff shaping
+    # early then anneal to the sparse terminal +/-1 objective. EP_LEN/SHAPE are set per-iter into the
+    # env so each fresh worker Pool picks them up.
+    ep_min = int(os.environ.get("EP_MIN", "150")); ep_max = int(os.environ.get("EP_MAX", "500"))
+    ep_grow = int(os.environ.get("EP_GROW", "10")); shape0 = float(os.environ.get("SHAPE", "0.1"))
+    shape_anneal = int(os.environ.get("SHAPE_ANNEAL", "60"))
     bs = int(os.environ.get("BS", "1024")); clip_eps = float(os.environ.get("CLIP", "0.2"))
     snap_every = int(os.environ.get("SNAP_EVERY", "4")); league_max = int(os.environ.get("LEAGUE_MAX", "8"))
     snapdir = out_prefix + "_snaps"; os.makedirs(snapdir, exist_ok=True)
@@ -221,12 +228,15 @@ def train_loop(init_pt, out_prefix, iters, eps_per_iter, jobs, seed0):
     cur_pt = out_prefix + "_cur.pt"
     save = lambda path, extra={}: torch.save({"state": {k: v.cpu() for k, v in net.state_dict().items()},
                                               "cfg": cfg, **extra}, path)
-    print(f"RL-league: dev={dev} cfg={cfg} init={init_pt} opp=[{opp_names}] kl0={kl_c0} lr={lr} "
+    print(f"RL-league: dev={dev} cfg={cfg} init={init_pt} opp=[{opp_names}] kl0={kl_c0} kl_floor={kl_floor} "
+          f"ent={ent_c} lr={lr} curriculum=ep[{ep_min}->{ep_max}/+{ep_grow}] shape={shape0}@anneal{shape_anneal} "
           f"gamma={os.environ.get('GAMMA','0.997')} lam={os.environ.get('LAM','0.95')} iters={iters}", flush=True)
     for it in range(iters):
         save(cur_pt)
         snaps = sorted(glob.glob(os.path.join(snapdir, "*.pt")))[-league_max:]
-        kl_c = kl_c0 * (kl_decay ** it)
+        kl_c = max(kl_floor, kl_c0 * (kl_decay ** it))
+        os.environ["EP_LEN"] = str(min(ep_max, ep_min + it * ep_grow))
+        os.environ["SHAPE"] = str(round(shape0 * max(0.0, 1.0 - it / max(1, shape_anneal)), 5))
         t0 = time.time()
         batch = _gen_batch(cur_pt, opp_names, snaps, eps_per_iter, jobs, seed0 + it * eps_per_iter)
         if batch is None:

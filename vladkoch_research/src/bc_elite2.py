@@ -52,7 +52,7 @@ class _EMA:
 
 def train(prefix, out, d_model=256, layers=6, heads=8, ff=4, dropout=0.1, epochs=60, bs=1024,
           lr=6e-4, wd=0.05, warmup=0.05, accum=1, ema_decay=0.999, ckpt_every=5,
-          ckptdir="models/ckpts", tag="run", wpos=0.0, gpudata=False):
+          ckptdir="models/ckpts", tag="run", wpos=0.0, gpudata=False, arch="base"):
     import torch, torch.nn as nn
     os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     os.makedirs(ckptdir, exist_ok=True)
@@ -64,7 +64,7 @@ def train(prefix, out, d_model=256, layers=6, heads=8, ff=4, dropout=0.1, epochs
     va = np.isin(GID, list(va_g)); tr = ~va
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     bf16 = dev == "cuda" and torch.cuda.is_bf16_supported()
-    net = AZ.make_net(torch, nn, d_model=d_model, nhead=heads, layers=layers, dropout=dropout, ff_mult=ff).to(dev)
+    net = AZ.make_net(torch, nn, d_model=d_model, nhead=heads, layers=layers, dropout=dropout, ff_mult=ff, arch=arch).to(dev)
     nparams = sum(p.numel() for p in net.parameters())
     opt = torch.optim.AdamW(_param_groups(net, wd), lr=lr, betas=(0.9, 0.95), eps=1e-8)
     ema = _EMA(net, ema_decay)
@@ -102,7 +102,7 @@ def train(prefix, out, d_model=256, layers=6, heads=8, ff=4, dropout=0.1, epochs
 
     def save(state_dict, path, bal):
         torch.save({"bal": bal, "state": state_dict,
-                    "cfg": {"d_model": d_model, "nhead": heads, "layers": layers, "ff_mult": ff}}, path)
+                    "cfg": {"d_model": d_model, "nhead": heads, "layers": layers, "ff_mult": ff, "arch": arch}}, path)
 
     gstep = 0; best = (0.0, None)
     for ep in range(epochs):
@@ -135,7 +135,9 @@ def train(prefix, out, d_model=256, layers=6, heads=8, ff=4, dropout=0.1, epochs
                 cur_lr = _cosine_warmup(gstep, total_steps, warm_steps, lr, lr * 0.05)
                 for pg in opt.param_groups:
                     pg["lr"] = cur_lr
-                torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
+                gn = torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
+                if not torch.isfinite(gn):
+                    opt.zero_grad(); continue   # NaN/Inf grad (bf16) -> skip BEFORE it corrupts params
                 opt.step(); opt.zero_grad(); ema.update(net); gstep += 1
         al, an, bal = evaluate(use_ema=True)
         print(f"ep{ep}: launch-acc={al:.3f} noop-acc={an:.3f} bal={bal:.3f} lr={cur_lr:.2e} "
@@ -161,4 +163,5 @@ if __name__ == "__main__":
               warmup=_f("--warmup", 0.05, float), accum=_f("--accum", 1, int),
               ema_decay=_f("--ema", 0.999, float), ckpt_every=_f("--ckpt_every", 5, int),
               ckptdir=_f("--ckptdir", "models/ckpts", str), tag=_f("--tag", "run", str),
-              wpos=_f("--wpos", 0.0, float), gpudata=("--gpudata" in sys.argv))
+              wpos=_f("--wpos", 0.0, float), gpudata=("--gpudata" in sys.argv),
+              arch=_f("--arch", "base", str))
