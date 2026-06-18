@@ -332,7 +332,7 @@ def merge_bufs(*bufs):
 
 
 def ppo_update(net, opt, buf, dev, epochs=2, bs=2048, clip=0.2, vf=0.5,
-               ent_coef=0.01, max_grad=1.0):
+               ent_coef=0.01, max_grad=1.0, teacher=None, beta_kl=0.0):
     tok = torch.from_numpy(np.stack(buf["tok"])).to(dev)
     pm = torch.from_numpy(np.stack(buf["pm"])).to(dev)
     gv = torch.from_numpy(np.stack(buf["gv"])).to(dev)
@@ -362,7 +362,15 @@ def ppo_update(net, opt, buf, dev, epochs=2, bs=2048, clip=0.2, vf=0.5,
             pol_loss = -(surr * m).sum() / msum
             v_loss = F.mse_loss(value, ret[idx])
             ent_m = (ent * m).sum() / msum
-            loss = pol_loss + vf * v_loss - ent_coef * ent_m
+            kl_t = torch.zeros((), device=dev)
+            if teacher is not None and beta_kl > 0:
+                with torch.no_grad():
+                    t_logits, _tf = teacher(tok[idx], pm[idx], gv[idx])
+                    t_lp = F.log_softmax(t_logits, dim=-1)
+                # KL(current || teacher) per source, masked (anchor to BC)
+                kl_src = (lp.exp() * (lp - t_lp)).sum(-1)            # [b,P]
+                kl_t = (kl_src * m).sum() / msum
+            loss = pol_loss + vf * v_loss - ent_coef * ent_m + beta_kl * kl_t
             opt.zero_grad(); loss.backward()
             torch.nn.utils.clip_grad_norm_(net.parameters(), max_grad)
             opt.step()
@@ -370,7 +378,8 @@ def ppo_update(net, opt, buf, dev, epochs=2, bs=2048, clip=0.2, vf=0.5,
                 kl = (((logp_old[idx] - sel) * m).sum() / msum).item()
                 clipf = ((((ratio - 1).abs() > clip).float() * m).sum() / msum).item()
             last = {"pol": pol_loss.item(), "v": v_loss.item(),
-                    "ent": ent_m.item(), "kl": kl, "clipf": clipf}
+                    "ent": ent_m.item(), "kl": kl, "clipf": clipf,
+                    "klT": float(kl_t.item()) if teacher is not None else 0.0}
     return last
 
 
@@ -421,11 +430,15 @@ def main():
     ap.add_argument("--out", default="ppo_v1")
     ap.add_argument("--iters", type=int, default=200)
     ap.add_argument("--games", type=int, default=48)
-    ap.add_argument("--prod-games", type=int, default=0, help="vs-producer games/iter (league)")
+    ap.add_argument("--prod-games", type=int, default=0, help="vs-league-opp games/iter")
+    ap.add_argument("--league-opp",
+                    default=os.path.join(_ROOT, "opponents", "kuni05_producer_1240.py"),
+                    help="rollout opponent (fast python producer-clone by default)")
     ap.add_argument("--max-steps", type=int, default=260)
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--shape-w", type=float, default=0.02)
     ap.add_argument("--ent", type=float, default=0.01)
+    ap.add_argument("--beta-kl", type=float, default=0.0, help="KL-to-BC anchor weight")
     ap.add_argument("--gate-every", type=int, default=5)
     ap.add_argument("--gate-n", type=int, default=20)
     args = ap.parse_args()
@@ -436,11 +449,20 @@ def main():
     missing, unexpected = net.load_state_dict(ck["state"], strict=False)
     print(f"[ppo] dev={dev} init={args.init} (missing={len(missing)} value-head keys)")
     opt = torch.optim.Adam(net.parameters(), lr=args.lr)
+    teacher = None
+    if args.beta_kl > 0:
+        teacher = BCPolicy(**ck["cfg"]).to(dev)
+        teacher.load_state_dict(net.state_dict())
+        teacher.eval()
+        for p in teacher.parameters():
+            p.requires_grad_(False)
+        print(f"[ppo] KL-to-BC anchor beta={args.beta_kl}")
     ms = 6.0
 
     prod_agent = None
     if args.prod_games > 0:
-        prod_agent = load_agent(os.path.join(_ROOT, "submissions", "producer_v2s", "main.py"))
+        prod_agent = load_agent(args.league_opp)
+        print(f"[ppo] league opponent: {os.path.basename(args.league_opp)}")
 
     base = gate_vs_producer(net, dev, ms, n=args.gate_n)
     print(f"[ppo] iter0 gate WR vs producer = {base:.3f}")
@@ -456,11 +478,12 @@ def main():
             pbuf, pst = rollout_vs_agent(net, pstates, prod_agent, args.max_steps, dev, ms, args.shape_w)
             buf = merge_bufs(buf, pbuf); vs_wr = pst["vs_opp_wr"]
         net.train()
-        info = ppo_update(net, opt, buf, dev, ent_coef=args.ent)
+        info = ppo_update(net, opt, buf, dev, ent_coef=args.ent,
+                          teacher=teacher, beta_kl=args.beta_kl)
         line = (f"it{it:03d} {time.time()-t0:5.1f}s sp_wr={st['selfplay_wr_seat0']:.2f} "
                 f"vsP={vs_wr:.2f} trans={len(buf['tok'])} pol={info.get('pol',0):.3f} "
                 f"v={info.get('v',0):.3f} ent={info.get('ent',0):.2f} "
-                f"kl={info.get('kl',0):.3f} clipf={info.get('clipf',0):.2f}")
+                f"kl={info.get('kl',0):.3f} klT={info.get('klT',0):.3f} clipf={info.get('clipf',0):.2f}")
         if it % args.gate_every == 0:
             wr = gate_vs_producer(net, dev, ms, n=args.gate_n)
             line += f"  ||  GATE wr_vs_producer={wr:.3f}"
