@@ -19,3 +19,4 @@ kaggle.json
 *.key
 .DS_Store
 replikeit/tmp/
+replikeit/results/sv/bench_*.json
