@@ -44,7 +44,25 @@ NEG = -1e9
 def obs_view(state, seat):
     d = dict(state)
     d["player"] = seat
+    d.setdefault("episode_steps", 500)
+    d.setdefault("remainingOverageTime", 10.0)
     return d
+
+
+def load_agent(path):
+    """Load a kaggle agent file's `agent(obs, config)` callable. Registers the
+    module in sys.modules first so its @dataclass type-hint resolution works."""
+    import importlib.util
+    name = "_opp_" + str(abs(hash(path)))
+    # the agent dir must be importable (sibling packages like orbit_lite)
+    d = os.path.dirname(path)
+    if d not in sys.path:
+        sys.path.insert(0, d)
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod.agent
 
 
 def player_count(state):
@@ -146,6 +164,14 @@ def compute_gae(rews, vals, gamma=0.997, lam=0.95):
     return adv, ret
 
 
+def terminal_reward(margin, scale=15.0, cap=2.0):
+    """Top-1's reward form: sign(dscore)*sqrt(|dscore|), scaled/capped. Valid at
+    truncation OR elimination (no win/loss horizon bug), captures margin > bare
+    win/loss while sqrt-squashing blowouts."""
+    r = math.copysign(math.sqrt(abs(margin)), margin) / scale
+    return max(-cap, min(cap, r))
+
+
 def _score(state):
     return sim.score(state, max(2, player_count(state)))
 
@@ -223,13 +249,8 @@ def rollout_selfplay(net, init_states, max_steps, dev, ms, shape_w):
             T = len(tj["val"])
             if T == 0:
                 continue
-            term = 1.0 if sc[se] > sc[1 - se] else (-1.0 if sc[se] < sc[1 - se] else 0.0)
             rews = [0.0] * T
-            for t in range(len(tj["sd"])):
-                if t < T:
-                    sd = tj["sd"][t]
-                    rews[t] += shape_w * math.copysign(math.sqrt(abs(sd)), sd)
-            rews[-1] += term
+            rews[-1] = terminal_reward(sc[se] - sc[1 - se])
             vals = tj["val"] + [0.0]
             adv, ret = compute_gae(rews, vals)
             for t in range(T):
@@ -239,6 +260,75 @@ def rollout_selfplay(net, init_states, max_steps, dev, ms, shape_w):
                 buf["ret"].append(ret[t]); buf["logp"].append(tj["logp"][t])
     stats = {"selfplay_wr_seat0": wins / max(1, ngames), "n_trans": len(buf["tok"])}
     return buf, stats
+
+
+@torch.no_grad()
+def rollout_vs_agent(net, init_states, opp_agent, max_steps, dev, ms, shape_w, opp_seat=1):
+    """Learner (seat 1-opp_seat) = current net (sampling) vs a fixed callable
+    opponent. Collects only learner transitions. Anti-orthogonality: training vs
+    the producer directly teaches beating its specific defensive style."""
+    n = len(init_states)
+    le = 1 - opp_seat
+    states = [copy.deepcopy(s) for s in init_states]
+    done = [False] * n
+    traj = {g: {"tok": [], "pm": [], "gv": [], "chosen": [], "sm": [],
+                "val": [], "logp": [], "sd": []} for g in range(n)}
+    prev = {g: 0.0 for g in range(n)}
+    cfg = {"shipSpeed": ms, "episodeSteps": max_steps}
+    for _step in range(max_steps):
+        active = [g for g in range(n) if not done[g]]
+        if not active:
+            break
+        items = [(states[g], le) for g in active]
+        logits, frac, value, fts = eval_policy(net, items, dev)
+        logits_c = logits.float().cpu(); frac_c = frac.float().cpu().numpy()
+        val_c = value.float().cpu().numpy()
+        for k, g in enumerate(active):
+            ft = fts[k]
+            chosen, logp, _e = sample_turn(logits_c[k], ft["smask"], sample=True)
+            mv_le = materialize(states[g], le, chosen, frac_c[k], ft, ms)
+            try:
+                mv_opp = opp_agent(obs_view(states[g], opp_seat), cfg) or []
+            except Exception:  # noqa: BLE001
+                mv_opp = []
+            acts = [None, None]; acts[le] = mv_le; acts[opp_seat] = mv_opp
+            tj = traj[g]
+            tj["tok"].append(ft["tokens"]); tj["pm"].append(ft["pmask"])
+            tj["gv"].append(ft["gvec"]); tj["chosen"].append(chosen)
+            tj["sm"].append(ft["smask"]); tj["val"].append(float(val_c[k])); tj["logp"].append(logp)
+            try:
+                sim.step(states[g], acts, 2, ms)
+            except Exception:  # noqa: BLE001
+                done[g] = True; continue
+            sc = _score(states[g]); m = sc[le] - sc[opp_seat]
+            tj["sd"].append(m - prev[g]); prev[g] = m
+            if states[g]["step"] >= max_steps or not _alive(states[g], le) or not _alive(states[g], opp_seat):
+                done[g] = True
+    buf = {"tok": [], "pm": [], "gv": [], "chosen": [], "sm": [], "adv": [], "ret": [], "logp": []}
+    wins = 0
+    for g in range(n):
+        sc = _score(states[g])
+        if sc[le] > sc[opp_seat]:
+            wins += 1
+        tj = traj[g]; T = len(tj["val"])
+        if T == 0:
+            continue
+        rews = [0.0] * T
+        rews[-1] = terminal_reward(sc[le] - sc[opp_seat])
+        adv, ret = compute_gae(rews, tj["val"] + [0.0])
+        for t in range(T):
+            buf["tok"].append(tj["tok"][t]); buf["pm"].append(tj["pm"][t]); buf["gv"].append(tj["gv"][t])
+            buf["chosen"].append(tj["chosen"][t]); buf["sm"].append(tj["sm"][t])
+            buf["adv"].append(adv[t]); buf["ret"].append(ret[t]); buf["logp"].append(tj["logp"][t])
+    return buf, {"vs_opp_wr": wins / max(1, n), "n_trans": len(buf["tok"])}
+
+
+def merge_bufs(*bufs):
+    out = {k: [] for k in bufs[0]}
+    for b in bufs:
+        for k in out:
+            out[k].extend(b[k])
+    return out
 
 
 def ppo_update(net, opt, buf, dev, epochs=2, bs=2048, clip=0.2, vf=0.5,
@@ -331,6 +421,7 @@ def main():
     ap.add_argument("--out", default="ppo_v1")
     ap.add_argument("--iters", type=int, default=200)
     ap.add_argument("--games", type=int, default=48)
+    ap.add_argument("--prod-games", type=int, default=0, help="vs-producer games/iter (league)")
     ap.add_argument("--max-steps", type=int, default=260)
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--shape-w", type=float, default=0.02)
@@ -347,19 +438,29 @@ def main():
     opt = torch.optim.Adam(net.parameters(), lr=args.lr)
     ms = 6.0
 
+    prod_agent = None
+    if args.prod_games > 0:
+        prod_agent = load_agent(os.path.join(_ROOT, "submissions", "producer_v2s", "main.py"))
+
     base = gate_vs_producer(net, dev, ms, n=args.gate_n)
     print(f"[ppo] iter0 gate WR vs producer = {base:.3f}")
     best = base
     for it in range(1, args.iters + 1):
         t0 = time.time()
-        states = fresh_states(args.games, seed0=1000 + it * args.games)
         net.eval()
+        states = fresh_states(args.games, seed0=1000 + it * args.games)
         buf, st = rollout_selfplay(net, states, args.max_steps, dev, ms, args.shape_w)
+        vs_wr = -1.0
+        if prod_agent is not None and args.prod_games > 0:
+            pstates = fresh_states(args.prod_games, seed0=500000 + it * args.prod_games)
+            pbuf, pst = rollout_vs_agent(net, pstates, prod_agent, args.max_steps, dev, ms, args.shape_w)
+            buf = merge_bufs(buf, pbuf); vs_wr = pst["vs_opp_wr"]
         net.train()
         info = ppo_update(net, opt, buf, dev, ent_coef=args.ent)
         line = (f"it{it:03d} {time.time()-t0:5.1f}s sp_wr={st['selfplay_wr_seat0']:.2f} "
-                f"trans={st['n_trans']} pol={info.get('pol',0):.3f} v={info.get('v',0):.3f} "
-                f"ent={info.get('ent',0):.2f} kl={info.get('kl',0):.3f} clipf={info.get('clipf',0):.2f}")
+                f"vsP={vs_wr:.2f} trans={len(buf['tok'])} pol={info.get('pol',0):.3f} "
+                f"v={info.get('v',0):.3f} ent={info.get('ent',0):.2f} "
+                f"kl={info.get('kl',0):.3f} clipf={info.get('clipf',0):.2f}")
         if it % args.gate_every == 0:
             wr = gate_vs_producer(net, dev, ms, n=args.gate_n)
             line += f"  ||  GATE wr_vs_producer={wr:.3f}"
