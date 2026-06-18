@@ -52,3 +52,16 @@ regression** vs the anchor. (Producer-mirror gate anti-correlates with ladder �
 Dmitrii owns/knows this torch planner and said it's a quick fix — cleanest for him to implement
 parts 1-3 in code he controls (avoids me risking the medal anchor). I provide: this spec, the
 80-core box, and the field-gate A/B harness. Hand-off ready.
+
+## RESULT (implemented + field-gated, 2026-06-18)
+Implemented as gated `CX_COMET` (default 0 = byte-identical anchor): un-mask FRESH comets
+(steps_left>25) in `attack_target_mask` + `comet_steps_left` helper. Patch: `comet_planner.patch`.
+Field-gate A/B vs 8 diverse opponents, n=24/opp:
+| mode | anchor | comet | delta |
+|---|---|---|---|
+| 2P | 0.948 | 0.964 | +0.016 |
+| 4P | 0.797 | 0.792 | -0.005 |
+**Verdict: SAFE (no regression) but MARGINAL** — +0.016 (2P) is ~1 sigma at n=192 (not significant),
+4P flat. Field is saturated (~0.95 vs weak 800-1240 bots), so comet economy barely differentiates and
+it does NOT touch the 4P leak. Ship CX_COMET as a free option; NOT a gold-border mover. Deepening
+(lower priority): instrument comet-capture count, gate vs STRONGER opponents, comet-path-aware aim.

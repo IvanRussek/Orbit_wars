@@ -1,0 +1,72 @@
+diff --git a/submissions/pcrux_4pagg/orbit_lite/planner_core.py b/submissions/pcrux_comet/orbit_lite/planner_core.py
+index d4746b4..4db2f67 100644
+--- a/submissions/pcrux_4pagg/orbit_lite/planner_core.py
++++ b/submissions/pcrux_comet/orbit_lite/planner_core.py
+@@ -19,6 +19,14 @@ from .movement_aiming import LAUNCH_SURFACE_OFFSET, TARGET_HIT_SURFACE_OFFSET
+ from .movement_step import LaunchEntries
+ from .distance_cache import min_distance_to_targets
+ 
++import os
++# Gated comet-targeting (off by default = byte-identical anchor behaviour). CX_COMET=1 lets the
++# planner target FRESH comets (free ships + production). CX_COMET_FRESH = min steps-left to be
++# eligible (flight ~10-20 turns; >25 conservatively dodges the #1047 expiry black-hole). The
++# flow-diff sim uses real comet movement, so it only commits to comets it can actually reach.
++_COMET_TARGET = int(float(os.environ.get("CX_COMET", "0")))
++_COMET_FRESH = float(os.environ.get("CX_COMET_FRESH", "25"))
++
+ 
+ 
+ 
+@@ -167,6 +175,33 @@ def is_comet_planet(obs_tensors: dict, P: int, device: torch.device) -> Tensor |
+     return mask
+ 
+ 
++def comet_steps_left(obs_tensors: dict, P: int, device: torch.device) -> Tensor | None:
++    """Per-slot remaining lifetime (path steps left) for comet planets, 0 elsewhere.
++    steps_left = (#non-nan path points) - path_index, per comet's group."""
++    comets = obs_tensors.get("comets")
++    planets = obs_tensors.get("planets")
++    if comets is None or planets is None:
++        return None
++    cids = comets.get("planet_ids"); paths = comets.get("paths"); pidx = comets.get("path_index")
++    if cids is None or paths is None or pidx is None:
++        return None
++    planet_ids = planets[..., 0].long()
++    sl = torch.zeros(P, dtype=torch.float32, device=device)
++    plen = (~torch.isnan(paths[..., 0])).sum(dim=-1)          # [G, C] valid path length
++    G, C = int(cids.shape[0]), int(cids.shape[1])
++    for g in range(G):
++        idx = int(pidx[g].item())
++        if idx < 0:
++            continue
++        for c in range(C):
++            cid = int(cids[g, c].item())
++            if cid < 0:
++                continue
++            steps = float(int(plen[g, c].item()) - idx)
++            sl = torch.where(planet_ids == cid, torch.full_like(sl, steps), sl)
++    return sl
++
++
+ def reinforcement_timing_factor(
+     eta: Tensor,
+     *,
+@@ -233,11 +268,16 @@ def capture_floor(
+ 
+ 
+ def attack_target_mask(obs, obs_tensors: dict) -> Tensor:
+-    """Enemy ∪ neutral, alive, non-comet. ``[P]`` bool."""
++    """Enemy ∪ neutral, alive. Comets excluded unless CX_COMET=1 (then FRESH comets allowed)."""
+     mask = (obs.is_enemy | obs.is_neutral) & obs.alive
+     comet = is_comet_planet(obs_tensors, obs.P, obs.device)
+     if comet is not None:
+-        mask = mask & ~comet
++        if _COMET_TARGET:
++            sl = comet_steps_left(obs_tensors, obs.P, obs.device)
++            fresh = comet & (sl > _COMET_FRESH) if sl is not None else torch.zeros_like(comet)
++            mask = mask & (~comet | fresh)
++        else:
++            mask = mask & ~comet
+     return mask
+ 
+ 
