@@ -30,8 +30,11 @@ CENTER = 50.0
 SUN_RADIUS = 10.0
 ROT_LIMIT = 50.0
 
-# token feature layout (DP): +3 fleet/threat features (cols 14,15,16)
-DP = 17
+# SVBC_FEAT_EXTRA=1 adds 3 selection-relevant cols (is_comet, comet_remaining,
+# own-ETA urgency). Off by default -> DP=17 (legacy, unchanged).
+_EXTRA = os.environ.get("SVBC_FEAT_EXTRA") == "1"
+# token feature layout (DP): base 17 (+3 fleet/threat cols 14,15,16); +3 if extra
+DP = 20 if _EXTRA else 17
 # global feature layout (DG)
 DG = 11
 
@@ -39,8 +42,8 @@ DG = 11
 def _fleet_threats(planets, fleets, me, av, ms=6.0):
     """Resolve each in-flight fleet to the planet it will hit (engine-exact
     first_collision from its current pose). Returns per-planet-id:
-    incoming enemy ships, incoming own ships, soonest enemy ETA."""
-    inc_en, inc_my, en_eta = {}, {}, {}
+    incoming enemy ships, incoming own ships, soonest enemy ETA, soonest own ETA."""
+    inc_en, inc_my, en_eta, my_eta = {}, {}, {}, {}
     for f in fleets:
         if len(f) < 7 or int(f[0]) < 0:
             continue
@@ -53,10 +56,26 @@ def _fleet_threats(planets, fleets, me, av, ms=6.0):
             continue
         if owner == me:
             inc_my[hid] = inc_my.get(hid, 0.0) + fsh
+            my_eta[hid] = min(my_eta.get(hid, 1e9), tick)
         else:
             inc_en[hid] = inc_en.get(hid, 0.0) + fsh
             en_eta[hid] = min(en_eta.get(hid, 1e9), tick)
-    return inc_en, inc_my, en_eta
+    return inc_en, inc_my, en_eta, my_eta
+
+
+def _comet_remaining(obs):
+    """id -> remaining-life fraction in (0,1] for comet planets. comet_planet_ids
+    order is zipped against the flattened per-comet paths across comet groups."""
+    ids = obs.get("comet_planet_ids") or []
+    if not ids:
+        return {}
+    flat = []
+    for g in obs.get("comets") or []:
+        pi = int(g.get("path_index", 0))
+        for path in g.get("paths", []) or []:
+            n = len(path)
+            flat.append(max(0.0, (n - pi) / n) if n else 0.0)
+    return {int(cid): r for cid, r in zip(ids, flat)}
 
 
 def _is_orbital(x, y, r):
@@ -93,7 +112,8 @@ def featurize(obs: dict, me: int, pc: int):
     fleets = obs.get("fleets", []) or []
     step = int(obs.get("step", 0))
     av = float(obs.get("angular_velocity", 0.03))
-    inc_en, inc_my, en_eta = _fleet_threats(planets, fleets, me, av)
+    inc_en, inc_my, en_eta, my_eta = _fleet_threats(planets, fleets, me, av)
+    comet_rem = _comet_remaining(obs) if _EXTRA else {}
 
     tokens = np.zeros((P_MAX, DP), np.float32)
     pmask = np.zeros(P_MAX, bool)
@@ -117,7 +137,7 @@ def featurize(obs: dict, me: int, pc: int):
         dxc, dyc = x - CENTER, y - CENTER
         rx = CENTER + dxc * cr - dyc * sr
         ry = CENTER + dxc * sr + dyc * cr
-        tokens[i] = [
+        row = [
             1.0 if mine else 0.0,
             1.0 if enemy else 0.0,
             1.0 if neutral else 0.0,
@@ -126,7 +146,7 @@ def featurize(obs: dict, me: int, pc: int):
             math.hypot(dxc, dyc) / 50.0,
             1.0 if orb else 0.0,
             math.log1p(max(0.0, ships)) / 7.0,
-            ships / 300.0,
+            min(ships / 300.0, 1.0),
             prod / 12.0,
             r / 6.0,
             1.0 if (mine and ships > 0) else 0.0,
@@ -134,6 +154,13 @@ def featurize(obs: dict, me: int, pc: int):
             min(inc_my.get(_id, 0.0) / 100.0, 3.0),          # incoming own (reinforce)
             math.exp(-en_eta.get(_id, 1e9) / 12.0),          # enemy-arrival urgency
         ]
+        if _EXTRA:
+            row += [
+                1.0 if _id in comet_rem else 0.0,            # is_comet
+                comet_rem.get(_id, 0.0),                     # remaining-life frac
+                math.exp(-my_eta.get(_id, 1e9) / 12.0),      # own-arrival ETA urgency
+            ]
+        tokens[i] = row
         pmask[i] = True
         pid[i] = _id
         if mine and ships > 0:

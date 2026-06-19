@@ -18,6 +18,14 @@ from torch.utils.data import DataLoader, TensorDataset
 
 from .model import BCPolicy, policy_loss, accuracy
 
+import contextlib  # noqa: E402
+
+
+def _autocast(dev):
+    return (torch.autocast("cuda", dtype=torch.bfloat16) if dev == "cuda"
+            else contextlib.nullcontext())
+
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.abspath(os.path.join(HERE, "..", "data", "bc"))
 MODELS = os.path.abspath(os.path.join(HERE, "..", "models"))
@@ -48,7 +56,7 @@ def evaluate(model, loader, dev, launch_w):
             tokens, pmask, smask, gvec, tgt, frac = [x.to(dev) for x in
                                                      (tokens, pmask, smask, gvec, tgt, frac)]
             tokens = tokens.float()
-            with torch.autocast("cuda", dtype=torch.bfloat16):
+            with _autocast(dev):
                 logits, fpred = model(tokens, pmask, gvec)
             t_loss, f_loss = policy_loss(logits, fpred, tgt, frac, smask, launch_w)
             a = accuracy(logits, tgt, smask)
@@ -80,13 +88,15 @@ def main():
     ap.add_argument("--frac-w", type=float, default=0.3)
     args = ap.parse_args()
 
-    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    dev = ("cuda" if torch.cuda.is_available()
+           else "mps" if torch.backends.mps.is_available() else "cpu")
     tr, ntr = load_split(args.data, "train", args.min_rating, args.max_step)
     va, nva = load_split(args.data, "val", args.min_rating, args.max_step)
     print(f"[train] dev={dev} train={ntr} val={nva} min_rating={args.min_rating}")
     trl = DataLoader(tr, batch_size=args.bs, shuffle=True, drop_last=True,
-                     num_workers=4, pin_memory=True)
-    val = DataLoader(va, batch_size=1024, shuffle=False, num_workers=2)
+                     num_workers=8, pin_memory=True, persistent_workers=True)
+    val = DataLoader(va, batch_size=2048, shuffle=False, num_workers=2,
+                     pin_memory=True, persistent_workers=True)
 
     model = BCPolicy(args.d_model, args.layers, args.heads, args.ff, args.dropout).to(dev)
     nparam = sum(p.numel() for p in model.parameters())
@@ -105,7 +115,7 @@ def main():
             tokens, pmask, smask, gvec, tgt, frac = [x.to(dev, non_blocking=True) for x in
                                                      (tokens, pmask, smask, gvec, tgt, frac)]
             tokens = tokens.float()
-            with torch.autocast("cuda", dtype=torch.bfloat16):
+            with _autocast(dev):
                 logits, fpred = model(tokens, pmask, gvec)
                 t_loss, f_loss = policy_loss(logits, fpred, tgt, frac, smask, args.launch_w)
                 loss = t_loss + args.frac_w * f_loss
