@@ -18,3 +18,4 @@ kaggle.json
 *.pem
 *.key
 .DS_Store
+sweep/
