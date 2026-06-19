@@ -16,3 +16,5 @@ iter	timestamp	model	data	params	composite	wr2p	place4p	notes
 -	2026-06-19	bc_v5	v1	-	0.6352	0.567	0.704	v5_hard: r>=1300 d192L4 ep22 lw4.0 def1.5 nb0.0 acc=- | main.py:0.50 safar1:0.80 vickimar:0.90
 -	2026-06-19	bc_v6big	v4	-	0.6028	0.483	0.722	v6big_hard: r>=1300.0 d384L8 ep22 lw4.0 def1.5 nb0.0 acc=0.5355 | main.py:0.20 safar1:0.70 vickimar:0.90
 -	2026-06-19	bc_v6	v4/1908g	3.3M	0.6194	0.517	0.722	scaling-b: hard-pool gate; acc 0.55; ~bc_v5(0.635), 11M overfit(0.603); flat at 1.45x
+-	2026-06-20	bc_hf11	hf	-	0.7063	0.683	0.729	hf11: r>=0.0 d384L8 ep8 lw4.0 def1.5 nb0.0 acc=0.5728 | main.py:0.50 safar1:0.80 vickimar:1.00
+-	2026-06-20	feat_ablation	fsmall/612k	3.3M	old0.4315	new0.4465	-	comet+ownETA +0.015 launch +0.024 fire (same data); folds into best-size

@@ -285,6 +285,24 @@ floor $\sim$1230; ladder top 1772). A prior data-scaling run on \emph{weak} data
 flat (composite 0.635/0.619/0.603 for v5/v6/v6big), which motivated the move to strong data reported
 here.
 
+\subsection{Feature ablation (controlled)}
+To isolate the new features we train the \emph{same} 3.3M architecture on the \emph{same} small
+strong subset (612k samples), changing only the feature set. The new selection-relevant features give
+a small but consistent gain and converge faster (epoch~1 launch-acc 0.384 vs 0.343):
+\begin{center}\small
+\begin{tabular}{lcc}
+\toprule
+Feature set & best val launch-acc & fire-recall \\
+\midrule
+base (DP=17) & 0.4315 & 0.635 \\
+\textbf{+ comet flag/life + own-ETA (DP=20)} & \textbf{0.4465} & \textbf{0.659} \\
+\bottomrule
+\end{tabular}
+\end{center}
+\noindent The $+0.015$ launch-acc / $+0.024$ fire-recall improvement on identical data confirms the
+features add signal (not merely capacity, which is held fixed). They will be folded into the best-size
+model on the full strong corpus.
+
 \section{Reinforcement Learning (status)}
 A BC$\to$PPO harness (warm-started policy, self-play, PFSP league, KL-to-BC anchor) is stable (no
 collapse), but self-play drifts away from beating the producer across four configurations. BC remains
