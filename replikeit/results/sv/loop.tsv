@@ -12,3 +12,7 @@ iter	timestamp	model	data	params	composite	wr2p	place4p	notes
 -	2026-06-18	bc_v5	v3	-	0.6829	0.625	0.741	v5_scaled: r>=1300.0 d256L6 ep32 lw4.0 def2.0 nb0.0 acc=0.4592 | kuni05_1240:0.25 penguin:0.75 roman:0.83 roman_strong:0.42 safar1:0.92 shuming:0.67 suneet:0.50 vickimar:0.67
 -	2026-06-18	bc_v5	v1	-	0.7135	0.644	0.783	v5hn_def1.5: r>=1300 d192L4 ep22 lw4.0 def1.5 nb0.0 acc=- | kuni05_1240:0.40 penguin:0.80 roman:0.80 roman_strong:0.40 safar1:0.75 shuming:0.75 suneet:0.55 vickimar:0.70
 -	2026-06-18	bc_v5	v1	-	0.7028	0.650	0.756	v5hn_def2.0: r>=1300 d192L4 ep22 lw4.0 def2.0 nb0.0 acc=- | kuni05_1240:0.35 penguin:0.65 roman:0.90 roman_strong:0.40 safar1:0.80 shuming:0.80 suneet:0.60 vickimar:0.70
+-	2026-06-19	bc_v6	v4	-	0.6194	0.517	0.722	v6_hard: r>=1300.0 d256L6 ep26 lw4.0 def1.5 nb0.0 acc=0.5516 | main.py:0.30 safar1:0.70 vickimar:1.00
+-	2026-06-19	bc_v5	v1	-	0.6352	0.567	0.704	v5_hard: r>=1300 d192L4 ep22 lw4.0 def1.5 nb0.0 acc=- | main.py:0.50 safar1:0.80 vickimar:0.90
+-	2026-06-19	bc_v6big	v4	-	0.6028	0.483	0.722	v6big_hard: r>=1300.0 d384L8 ep22 lw4.0 def1.5 nb0.0 acc=0.5355 | main.py:0.20 safar1:0.70 vickimar:0.90
+-	2026-06-19	bc_v6	v4/1908g	3.3M	0.6194	0.517	0.722	scaling-b: hard-pool gate; acc 0.55; ~bc_v5(0.635), 11M overfit(0.603); flat at 1.45x

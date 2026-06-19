@@ -79,6 +79,17 @@ transformer + pointer + frac heads) -> `train.py` (GPU, ml_env) ->
   pass rollout): local composite 0.714 -> 0.749, ~31ms/turn, survives full games
   (no wipes). Robustness may transfer better than raw policy — test by submitting.
 
+## Data-scaling experiment (b) — RESULT: flat at achievable scale
+- Kaggle daily-episode download = a **rolling quota** (~170 files/open window,
+  >1h cooldown). Built a ban-safe probe-gated auto-fetcher (`sv/auto_fetch.py`).
+- Grew corpus 1317 -> 1908 games (1.45x; quota-limited).
+- Hard-pool gate (6 strong bots), same n: bc_v5(1317) **0.635** ~ bc_v6(1908) 0.619
+  > bc_v6big(d384/L8, 11M) 0.603. acc_launch rose 0.46->0.55 with data, but
+  real strength flat-to-down (clone ceiling); the 11M model OVERFIT.
+- **Verdict:** at 1.5x, scaling doesn't move the trustworthy gate. A real BC
+  breakthrough needs ~28M states (100x, vkhydras) — infeasible under the quota.
+  bc_v5/bc_v6 are co-best. Bigger models need much more data.
+
 ## Next levers (in order)
 1. Scale corpus to ~4000 games (~1M samples) + bigger model (in progress).
 2. Re-tune defend (high-n) on the scaled model.
