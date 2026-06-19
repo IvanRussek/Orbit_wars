@@ -121,6 +121,7 @@ def make_net_relpos(torch, nn, d_model=64, nhead=4, layers=2, pf=PF, gf=GF,
             self.wq = nn.Linear(d_model, d_model); self.wk = nn.Linear(d_model, d_model)
             self.rel = nn.Sequential(nn.Linear(RF, d_model), nn.ReLU(),
                                      nn.Linear(d_model, nhead))    # R -> per-head pair bias
+            nn.init.zeros_(self.rel[-1].weight); nn.init.zeros_(self.rel[-1].bias)  # relbias=0 at init: net == warm-start, rel learns additively (random init corrupts the pretrained pointer; a strict=False frozen teacher's random rel-head makes KL anchor to garbage -> collapse)
             self.noop = nn.Sequential(nn.Linear(d_model, d_model), nn.ReLU(), nn.Linear(d_model, 1))
             self.size = nn.Sequential(nn.Linear(d_model, d_model), nn.ReLU(), nn.Linear(d_model, 1))
             self.val = nn.Sequential(nn.Linear(d_model, d_model), nn.ReLU(), nn.Linear(d_model, 1))

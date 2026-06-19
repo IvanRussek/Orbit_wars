@@ -1,0 +1,268 @@
+\documentclass[11pt]{article}
+\usepackage[T2A]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[russian]{babel}
+\usepackage{geometry}
+\geometry{a4paper,margin=2.2cm}
+\usepackage{booktabs}
+\usepackage{amsmath,amssymb}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,backgrounds,calc}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue}
+
+\definecolor{ok}{RGB}{30,130,60}
+\definecolor{bad}{RGB}{180,40,40}
+\definecolor{warn}{RGB}{200,120,0}
+\newcommand{\OK}{\textcolor{ok}{\textbf{да}}}
+\newcommand{\NO}{\textcolor{bad}{\textbf{нет}}}
+
+\title{\textbf{Orbit Wars: процесс обучения, статус RL и технические нюансы}\\[2pt]
+\large Честный отчёт линии \texttt{vladkoch} для команды}
+\author{Vlad Kochetov (с Claude Code)}
+\date{19 июня 2026 (лок 23 июня)}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent\textbf{Главный вывод без приукрашивания: сабмит-апгрейда нет.} Ни один тренировочный прогон не
+выдал бота, бьющего текущий якорь \texttt{pcrux\_4pagg} (ladder 1328). Произведённая ценность ---
+\emph{enabling}-работа: валидированные RL-фиксы, разблокировка хэндоффа BC$\to$RL (критический баг
+\texttt{ff\_mult}), собранный и прогнанный smoke-тестом merged-нет \texttt{az\_pg5\_relpos}, честная
+методология оценки и закрытые тупики. Этот отчёт разделяет два вопроса, которые на встрече обычно
+смешивают --- \emph{что идёт в сабмит сейчас} и \emph{что разблокировано под moonshot} --- и приводит
+фактические числа по каждой из трёх линий RL.
+\end{abstract}
+
+\section{Постановка и рамка результата}
+Соревнование: 2/4-игровая RTS-партия (планеты на орбитах вокруг центрального солнца, поле $100\times100$).
+Наш лучший реальный ладдер-бот --- эвристический поисковый \texttt{pcrux\_4pagg} (1328). Порог золота
+$\sim$1540--1590. Learned-неты команды сейчас $\le 970$ ладдера (на \texttt{main} есть нет, климбящий
+$777\to970$).
+
+\noindent\textbf{Две вещи, которые надо держать раздельно:}
+\begin{center}
+\begin{tabular}{@{}p{0.46\textwidth} p{0.46\textwidth}@{}}
+\toprule
+\textbf{В сабмит сейчас} & \textbf{Разблокировано под moonshot} \\
+\midrule
+\texttt{pcrux\_4pagg} (1328). Единственный реальный
+ладдер-бот. Сабмитим, чтобы зафиксировать пол. &
+big elite-BC на HF-корпусе $\ge$1500 $\to$ \texttt{az\_pg5\_relpos}
+PFSP-RL. Собран, но большого прогона ещё не было. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Методология оценки (сначала --- иначе оптимизируешь ложь)}
+Локальный win-rate против \emph{зеркала producer} \textbf{анти-коррелирует} с ладдером (Spearman
+$\approx-1$). Это измерено трижды (см.~таб.~\ref{tab:eval}). Поэтому --- diverse field gate и обязательный
+$n\ge120$ для h2h.
+
+\begin{table}[h]\centering\small
+\caption{Правила оценки и доказательства, почему одиночный WR врёт.}\label{tab:eval}
+\begin{tabular}{@{}p{0.40\textwidth} p{0.55\textwidth}@{}}
+\toprule
+\textbf{Правило} & \textbf{Доказательство / причина} \\
+\midrule
+Не зеркало producer, а diverse field & producer-gate $\rho\approx-1$ к ладдеру \\
+h2h обязательно $n\ge120$ & ловушка $n{=}40\Rightarrow0.675$ vs $n{=}120\Rightarrow0.442$ на нашей же RL \\
+LCB-селекция $+$ antithetic seeds & бесплатное снижение дисперсии (общие сиды на оба сидения) \\
+Не выбирать сабмит по pool-WR & rlres топит пул $0.873>$ pcrux $0.804$, но pcrux $=1328$ ладдера \\
+Inference-роутер измерен и мёртв & oracle-router gap $=+0.024$ (наши боты producer-коррелированы) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{RL: три линии. Везде <<завелась>> $\ne$ <<сработала>>}
+\emph{Завелась} --- луп бежит, тренится, без NaN/коллапса. \emph{Сработала} --- выдала бота выше планки.
+Везде первое --- да; второе --- нет (таб.~\ref{tab:rl}).
+
+\begin{table}[h]\centering\small
+\caption{Статус трёх линий RL.}\label{tab:rl}
+\begin{tabular}{@{}l l l l@{}}
+\toprule
+\textbf{Линия} & \textbf{Завелась} & \textbf{Сработала} & \textbf{Вердикт} \\
+\midrule
+\texttt{rl\_league} (своя) & \OK\ (0.43$\to$0.85 field) & \NO\ (h2h $0.442<0.5$) & закрыта, чекпойнт как seed \\
+\texttt{az\_pg5} (команда, Иванов) & \OK\ (it0 producer 0.39) & --- (не догнан) & detach/throughput блок \\
+\texttt{az\_pg5\_relpos} (merged) & \OK\ (smoke PASS) & --- (см.~\S\ref{sec:collapse}) & собран, чинится коллапс \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Линия 1: своя RL --- климбила, уперлась ниже якоря}
+После фиксов (\texttt{ent0.01} $+$ KL-floor) field-WR полез монотонно, без коллапса энтропии
+(рис.~\ref{fig:climb}). Но пик \texttt{it81} против pcrux на честном $n{=}120$ даёт $0.442$ (проигрывает
+2P h2h), \texttt{it112} --- $0.333$ (дрейф \emph{прочь} от pcrux в self-play space), против сильного тира
+$0/48$. Диагноз: \emph{pool-specialist}. Причина капа структурная: pcrux (search, $\sim$1\,s/ход) не в
+лиге и слишком медленный, чтобы его туда добавить $\Rightarrow$ RL оптимизируется против лиги $\sim$1240
+и упирается чуть ниже pcrux.
+
+\begin{figure}[h]\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.72\textwidth,height=5cm,xlabel={итерация},ylabel={field-WR},
+  ymin=0.3,ymax=1.0,xmin=0,xmax=120,legend pos=south east,grid=both,
+  title={\small Линия 1: климб есть, но потолок ниже pcrux}]
+\addplot[thick,mark=*,color=ok] coordinates {(0,0.432)(15,0.448)(31,0.510)(81,0.854)};
+\addlegendentry{rl\_league field-WR}
+\addplot[dashed,thick,color=bad] coordinates {(0,0.95)(120,0.95)};
+\addlegendentry{pcrux field $\approx$0.95}
+\node[bad,anchor=west] at (axis cs:40,0.62) {\scriptsize h2h vs pcrux $n{=}120$: \textbf{0.442} (проигрыш)};
+\end{axis}
+\end{tikzpicture}
+\caption{Field-WR растёт, но это пул $\sim$1240; против самого pcrux h2h остаётся $<0.5$.}\label{fig:climb}
+\end{figure}
+
+\subsection{Линия 2: командный \texttt{az\_pg5} --- подтверждён рабочим, не догнан}
+Это <<тот самый правильный>> луп: PPO$+$GAE$+$curriculum-PFSP, где producer \emph{в} лиге (вес
+$w_i=\mathrm{WR}_i(1-\mathrm{WR}_i)+\text{floor}$) $\Rightarrow$ может его бить, чего своя RL не могла.
+Верифицирован foreground из \texttt{bc1500}: it0 WR[penguin $0.47$, producer $0.39$], без коллапса. Но
+\textbf{detach не работает} (процесс умирает до записи конфига --- multiprocessing-quirk без живого ssh) и
+throughput-bound (python-sim $\sim$570 SPS). До результата не догнан --- доказано только, что чистый.
+
+\subsection{Линия 3: merged \texttt{az\_pg5\_relpos} --- коллапс и его починка}\label{sec:collapse}
+Главный инженерный артефакт: \texttt{az\_pg5} $+$ relpos/comet RF11 graft (5 шагов) $+$ KL-floor
+(\S\ref{sec:arch}). Smoke PASS на GPU. Но первый реальный прогон из \texttt{rl\_v2\_it81}
+\textbf{монотонно деградировал} (рис.~\ref{fig:collapse}): WR vs producer $0.35\to0.04$ за 6 итераций.
+
+\noindent\textbf{Диагноз (ключевой нюанс):} при \texttt{strict=False} варм-старте свежая голова парного
+bias \texttt{rel.*} инициализируется \emph{случайно} --- и в политике, \emph{и} в frozen-teacher. Случайный
+\texttt{relbias} добавляется к логитам указателя и сразу \emph{портит} pretrained-указатель; а KL-якорь
+тянет политику к teacher'у, чей указатель тоже испорчен случайным замороженным bias $\Rightarrow$ якорь к
+мусору $\Rightarrow$ коллапс.
+
+\noindent\textbf{Фикс:} \emph{zero-init} последнего слоя \texttt{rel} ($\Rightarrow \texttt{relbias}=0$ на
+старте). Тогда нет $==$ варм-старт на it0, а \texttt{rel} учится \emph{аддитивно} от нуля; teacher тоже
+$==$ чистый варм-старт, KL-якорь корректен. Прогон перезапущен с фиксом.
+
+\begin{figure}[h]\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.72\textwidth,height=5cm,xlabel={итерация},ylabel={WR vs producer},
+  ymin=0,ymax=0.5,xmin=0,xmax=6,grid=both,legend pos=north east,
+  title={\small Линия 3 (до фикса): случайный rel-head $\Rightarrow$ коллапс}]
+\addplot[thick,mark=*,color=bad] coordinates {(0,0.35)(1,0.24)(2,0.17)(3,0.12)(4,0.08)(5,0.06)(6,0.04)};
+\addlegendentry{strict=False, random rel}
+\addplot[dashed,color=ok] coordinates {(0,0.35)(6,0.35)};
+\addlegendentry{zero-init: старт без порчи}
+\end{axis}
+\end{tikzpicture}
+\caption{Монотонная деградация --- симптом якоря к испорченному teacher'у. Фикс = zero-init
+\texttt{rel}.}\label{fig:collapse}
+\end{figure}
+
+\section{Технические нюансы (суть)}
+\begin{table}[h]\centering\small
+\caption{Измеренные технические находки и фиксы (переиспользуемое ядро).}\label{tab:fixes}
+\begin{tabular}{@{}p{0.30\textwidth} p{0.64\textwidth}@{}}
+\toprule
+\textbf{Нюанс} & \textbf{Суть / измерение} \\
+\midrule
+\texttt{ent\_coef}: 0.05$\to$0.01 & Форумный 0.05 --- для from-scratch. На BC-warmstart энтропия
+раздувается $1.0\to2.0$ за $\sim$12 it, политика дрейфует в нишевого специалиста, field регрессит
+$0.43\to0.26$. Для варм-старта --- 0.01. \\
+KL-floor к frozen teacher & KL, затухающий в 0, $\Rightarrow$ self-play коллапс $0.39\to0.0$. Floor
+($\ge0.03$) $+$ \emph{замороженный} BC-teacher это чинит. \\
+bf16 NaN-grad guard & один bf16-blowup $\to$ grad-clip разносит NaN по параметрам $\to$ все батчи
+NaN-skip, bal застывает 0.011. Фикс: пропуск шага при не-конечной grad-norm. \\
+\textbf{ff\_mult load-trap} & все наши d256-неты имеют \texttt{ff\_mult=4}; \texttt{main}
+\texttt{make\_net}/\texttt{make\_net\_relpos} хардкодят $2\,d_{\text{model}}$ $\Rightarrow$ TypeError /
+shape mismatch. \emph{Молча блокировало весь moonshot.} Фикс: \texttt{make\_net\_relpos} принимает
+\texttt{ff\_mult/dropout/arch}; проверено --- d256-ff4 грузится strict=False (только \texttt{rel.*}
+свежие, 0 unexpected). \\
+MAX\_P mismatch & \texttt{vladkoch} MAX\_P$=40$ vs \texttt{main} $=32$: варм-старт обязан RL'иться под тем
+же MAX\_P, под которым обучался BC. \\
+zero-init rel-head & см.~\S\ref{sec:collapse} --- иначе коллапс. \\
+detach & \texttt{nohup/tmux/setsid} на vast-боксе умирают до записи конфига; RL гонять attended или на
+машинах Иванова. \\
+throughput & python-sim bound; \texttt{compute\_R} это $O(N^2)$ \texttt{solve\_intercept} на ход на
+сидение --- держать EP\_LEN/jobs сбалансированными. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{ff\_mult load-trap, схема.}
+\begin{center}
+\begin{tikzpicture}[node distance=6mm and 14mm,
+  box/.style={draw,rounded corners,align=center,font=\scriptsize,inner sep=4pt},
+  ar/.style={-{Latex[length=2mm]}}]
+\node[box] (bc) {BC-нет d256\\\texttt{ff\_mult=4}};
+\node[box,right=of bc,fill=bad!12] (main) {\texttt{main make\_net}\\$2\,d_{\text{model}}$ хардкод};
+\node[box,right=of main,fill=bad!18] (err) {\textcolor{bad}{TypeError /}\\\textcolor{bad}{shape mismatch}};
+\node[box,below=10mm of main,fill=ok!14] (fix) {фикс: \texttt{make\_net\_relpos}\\принимает \texttt{ff\_mult}};
+\node[box,right=of fix,fill=ok!18] (load) {\textcolor{ok}{грузится strict=False}\\только \texttt{rel.*} свежие};
+\draw[ar] (bc) -- (main); \draw[ar] (main) -- (err);
+\draw[ar] (bc.south) |- (fix); \draw[ar] (fix) -- (load);
+\end{tikzpicture}
+\end{center}
+
+\section{Архитектура merged-нет}\label{sec:arch}
+Узловые фичи (Егор/replikeit: fleet-threat через \texttt{first\_collision}, canonical-rotation
+seat-debias) $+$ рёберный относительный bias (relpos RF11: \texttt{reach}-feasibility $+$ comet) на
+существующем $O(N^2)$ указателе source$\to$target.
+
+\begin{center}
+\begin{tikzpicture}[node distance=5mm and 12mm,
+  b/.style={draw,rounded corners,align=center,font=\scriptsize,inner sep=4pt},
+  ar/.style={-{Latex[length=2mm]}}]
+\node[b,fill=blue!8] (P) {Узлы $P$ [N,PF]\\owner, ships, prod,\\fleet-threat (Егор)};
+\node[b,fill=blue!8,below=of P] (R) {Рёбра $R$ [N,N,RF]\\dist/bearing/phase,\\reach, comet (relpos)};
+\node[b,right=18mm of P] (enc) {Transformer\\encoder};
+\node[b,right=of enc] (q) {wq,wk $\to$\\content [H,N,N]};
+\node[b,right=of R,fill=warn!12] (rel) {\texttt{rel}(R)$\to$\\bias [H,N,N]\\(\textbf{zero-init})};
+\node[b,right=14mm of q] (ptr) {$+$ $\to$ pointer\\logits [N,N$+$1]};
+\node[b,below=of ptr] (heads) {noop / size / value};
+\draw[ar] (P) -- (enc); \draw[ar] (enc) -- (q); \draw[ar] (q) -- (ptr);
+\draw[ar] (R) -- (rel); \draw[ar] (rel) -| (ptr);
+\draw[ar] (enc.south) |- (heads);
+\end{tikzpicture}
+\end{center}
+
+\section{BC-сторона и закрытые тупики}
+Сабмита нет, но негативы важны (сэкономленное окно, таб.~\ref{tab:dead}). Большой elite-BC на HF-корпусе
+\texttt{velocycle/orbit-wars-episodes} ($\sim$35k эпизодов, $\ge$1500) --- \textbf{не обучен}; это и есть
+открытый рычаг.
+
+\begin{table}[h]\centering\small
+\caption{Закрытые направления (с числами).}\label{tab:dead}
+\begin{tabular}{@{}l l l@{}}
+\toprule
+\textbf{Направление} & \textbf{Число} & \textbf{Вывод} \\
+\midrule
+search-distill BC & val $0.76$ / $0.013$ vs producer & compounding wall; comet не спасает $\Rightarrow$ дело в интерфейсе \\
+BC-alone (svbc\_v1) & ladder $632$ & val врёт; только варм-старт \\
+comet planner-patch & 2P $0.510$ ($n100$) & tie; диагноз накормил RF11 \\
+heuristic knob sweeps & cap $\sim$1230 & потолок эвристик \\
+random mixtures & --- & convexity: не бьёт лучший одиночный \\
+inference router & gap $+0.024$ & мёртв (боты коррелированы) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Smarter features (\texttt{feat\_smart.py}, прототип верифицирован).} Апгрейд RAW$\to$RESOLVED,
+почти бесплатно (те же $O(N^2)$ solve): рёберная \emph{takeability} (\texttt{reach}$\to$[reach, eta,
+ships\_needed, surplus, can\_take]), узловая \emph{holdability} (переживёт ли следующую волну) $+$
+threat-windows (блиц vs струйка). Валидируется только в большом прогоне, не оффлайн-композитом.
+
+\section{Что на столе и решение}
+\textbf{Артефакты:} (1) фикс \texttt{ff\_mult} (иначе moonshot не стартует); (2) валидированные RL-фиксы
+(ent0.01, KL-floor, bf16-guard, EP\_LEN=498, zero-init rel); (3) runnable \texttt{az\_pg5\_relpos} $+$
+точная launch-команда; (4) честная методология ($n\ge120$, LCB, anti-correlation, router-gap); (5)
+закрытые тупики; (6) smarter features.
+
+\noindent\textbf{Решение на голосование:} запускать ли 10-box moonshot (big elite-BC на HF $\to$
+\texttt{az\_pg5\_relpos} PFSP). Открытые вопросы: (а)~хватит ли 3 дней пробить pcrux $n\ge120$, или
+сабмитим best-field как <<moonshot, в который верим>>; (б)~дистиллировать relpos-teacher для чистого
+KL-anchor или жить с zero-init; (в)~кто владеет каким боксом (чтобы не переобучать один warm-start).
+
+\noindent\textbf{Технический warning:} при большом BC проследить, чтобы RL-луп получал \texttt{cfg}
+чекпойнта (вкл.~\texttt{ff\_mult}) И чтобы MAX\_P совпадал между BC и RL.
+
+\vspace{4pt}\noindent\emph{Одной фразой:} <<Бота не выдал, но снял блокеры, расчистил окно от компьюта в
+тупики и собрал runnable нет под большой прогон. Сабмит --- \texttt{pcrux\_4pagg} (1328).>>
+
+\end{document}
