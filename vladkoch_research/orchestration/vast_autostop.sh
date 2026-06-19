@@ -9,9 +9,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; ROOT="$(dirname "$(dirname
 VASTAI="$ROOT/.venv/bin/vastai"
 INST="${1:?instance_id}"; PORT="${2:?ssh_port}"; HOST="${3:?ssh_host}"
 KEY="$HOME/.ssh/vast_key"
-IDLE_CHECKS="${IDLE_CHECKS:-3}"      # consecutive idle polls before stop
+IDLE_CHECKS="${IDLE_CHECKS:-4}"      # consecutive idle polls before stop
 INTERVAL="${INTERVAL:-180}"          # seconds between polls (3 idle polls ~= 9 min grace)
-PAT='az_distill_search|az_dagger|az_train|rl_league|gate_pool|az_actor|bc_elite|scrape_episodes'
+PAT='az_pg|az_distill|az_dagger|az_train|rl_league|gate_pool|az_actor|bc_elite|scrape_episodes|field_gate|h2h|comet_ab|sd[12]_|tournament|pg5'
 
 idle=0
 echo "watchdog start inst=$INST $(date)  grace=$((IDLE_CHECKS*INTERVAL))s"
