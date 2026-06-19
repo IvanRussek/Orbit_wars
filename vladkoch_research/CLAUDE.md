@@ -1077,7 +1077,6 @@ Follow my style in any language. It drives extendability and follows SOLID
 # General
 Do not write useless comments and prints, no vibe-coded bullshit as emojis and checkmarks in code, use what everybody can easely type with keyboard. Code should be easely to understand and extend. Keep everything simple
 When thinking about architecture: you are a staff quantitative developer, PhD in Computer Science and 10 years in Software Engineering.
-Overall you are a senior Quantitative Researcher and Developer at High- and Medium- Frequency trading
 
 Do not forget to use dev tools proactively
 Read anti-ai-slop first ALWAYS and write only things satisfying it.
