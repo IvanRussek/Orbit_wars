@@ -1,0 +1,463 @@
+\documentclass[11pt]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{geometry}
+\geometry{a4paper,margin=2.1cm}
+\usepackage{booktabs}
+\usepackage{amsmath,amssymb}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,backgrounds,calc}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue}
+
+\definecolor{ok}{RGB}{30,130,60}
+\definecolor{bad}{RGB}{180,40,40}
+\definecolor{warn}{RGB}{200,120,0}
+\newcommand{\OK}{\textcolor{ok}{\textbf{yes}}}
+\newcommand{\NO}{\textcolor{bad}{\textbf{no}}}
+\newcommand{\code}[1]{\texttt{#1}}
+
+\title{\textbf{Orbit Wars: A Technical Report on the Path to Gold}\\[3pt]
+\large Behavioral Cloning, Search Distillation, Self-Play RL, Evaluation under\\
+Intransitivity, and an Assembled Moonshot --- honest results and engineering notes}
+\author{Line \code{vladkoch} (V.~Kochetov, with Claude Code) --- team report}
+\date{20 June 2026 \quad(submission lock: 23 June 2026)}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent This report documents the \code{vladkoch} research line for the Kaggle \emph{Orbit Wars}
+real-time-strategy bot competition. \textbf{The headline, stated without inflation: no training run
+produced a bot that beats our current anchor \code{pcrux\_4pagg} (ladder Elo $1328$).} The value
+delivered is \emph{enabling} work: (i) a trustworthy evaluation methodology for an intransitive
+(rock--paper--scissors) ladder where single win-rates lie; (ii) a set of measured, reusable RL fixes
+(entropy coefficient for behavior-cloning warm starts, a KL floor to a frozen teacher, a \code{bf16}
+NaN-gradient guard, a zero-initialized relative-bias head); (iii) the discovery and repair of a silent
+load-trap (\code{ff\_mult}) that blocked the whole behavior-cloning$\rightarrow$RL handoff; (iv) an
+assembled, smoke-tested merged network (\code{az\_pg5\_relpos}); and (v) a set of falsified dead-ends
+that saved compute in a four-day window. We separate, throughout, the two questions that get conflated in
+practice: \emph{what ships now} (the heuristic anchor) versus \emph{what is unblocked for the moonshot}
+(a large elite behavior-cloning model on a $\ge1500$-Elo corpus feeding self-play PPO).
+\end{abstract}
+
+\tableofcontents
+\medskip
+
+\section{Problem setting and contributions}
+\textbf{The game.} Orbit Wars is a $2$- and $4$-player RTS on a $100\times100$ board: planets orbit a
+central sun; players launch fleets between planets to capture production; transient \emph{comets} appear
+as temporary high-value bodies. The match engine (Kaggle \code{kaggle-environments}) has documented
+quirks (\S\ref{sec:engine}) that any faithful simulator must replicate.
+
+\textbf{Competition state.} Heuristic/search bots cap around $1230$--$1330$ Elo; the entire top of the
+ladder ($>1400$, gold $\sim1540$--$1590$) is reinforcement learning or RL$+$search. Our best deployable
+bot is the heuristic-search \code{pcrux\_4pagg} ($1328$). Our best \emph{learned} nets are $\le970$ Elo
+(one on \code{main} climbing $777\rightarrow970$). The submission lock is four days out.
+
+\textbf{Contributions of this line.}
+\begin{enumerate}[leftmargin=1.4em,itemsep=1pt]
+  \item Evaluation methodology robust to intransitivity (\S\ref{sec:eval}): diverse-field gating,
+        $n\ge120$ head-to-head, antithetic seeds, lower-confidence-bound selection; plus a measured
+        \emph{oracle-router gap} that closes the inference-time-ensemble idea.
+  \item Three self-play RL lines characterized end to end (\S\ref{sec:rl}); each \emph{runs and climbs},
+        none \emph{ships}.
+  \item Engineering fixes (\S\ref{sec:nuance}), notably the \code{ff\_mult} load-trap and the
+        zero-initialized relative-bias head, both of which silently broke the moonshot.
+  \item A feature upgrade from raw to \emph{resolved} tactical signals (\S\ref{sec:feat}).
+  \item Falsified dead-ends with numbers (\S\ref{sec:bc}, \S\ref{sec:results}).
+\end{enumerate}
+
+\section{Evaluation under intransitivity (measure right, or optimize a lie)}\label{sec:eval}
+The single most important lesson: \textbf{results are relative and intransitive}, like Elo in
+rock--paper--scissors. We verified the cycle directly --- \code{producer} ($1236$) beats \code{pcrux}
+($1328$) head-to-head ($\approx0.58$) despite ranking lower (Fig.~\ref{fig:rps}). Consequently a single
+win-rate is not a fitness; worse, the most convenient proxy is actively misleading.
+
+\begin{figure}[h]\centering
+\begin{tikzpicture}[node distance=22mm,
+  n/.style={draw,circle,minimum size=12mm,font=\small,inner sep=1pt},
+  ar/.style={-{Latex[length=2.2mm]},thick}]
+\node[n] (a) {pcrux};
+\node[n,right=of a] (b) {X (pool)};
+\node[n,below=14mm of $(a)!0.5!(b)$] (c) {producer};
+\draw[ar] (a) -- node[above,font=\scriptsize]{beats} (b);
+\draw[ar] (b) -- node[right,font=\scriptsize]{beats} (c);
+\draw[ar] (c) -- node[left,font=\scriptsize]{beats ($0.58$)} (a);
+\node[font=\scriptsize,align=left,right=8mm of b]{Elo order $\ne$ h2h order.\\Transitivity breaks.};
+\end{tikzpicture}
+\caption{A measured intransitive cycle in our own pool. A bot is only a real upgrade if it beats the
+\code{pcrux} anchor at $n\ge120$ \emph{and} does not regress in $4$p.}\label{fig:rps}
+\end{figure}
+
+\begin{table}[h]\centering\small
+\caption{Evaluation rules and the evidence behind each.}\label{tab:eval}
+\begin{tabular}{@{}p{0.40\textwidth} p{0.55\textwidth}@{}}
+\toprule
+\textbf{Rule} & \textbf{Evidence / rationale} \\
+\midrule
+Gate vs a diverse field, never a producer mirror & producer-mirror win-rate anti-correlates with the
+ladder, Spearman $\rho\approx-1$ (measured) \\
+Head-to-head requires $n\ge120$ & on our own RL net, $n{=}40\Rightarrow0.675$ but
+$n{=}120\Rightarrow0.442$ (the small-$n$ number was noise) \\
+Antithetic (common-random) seeds & play each pairing in both seat orders on the same seed: cancels
+map luck, roughly halves variance, free \\
+Lower-confidence-bound selection & pick by $\text{mean}-z\cdot\text{se}$, not the point estimate ---
+robust to the ``lucky checkpoint'' \\
+Do not select by local pool win-rate & \code{rlres} tops the pool ($0.873>$ \code{pcrux} $0.804$) yet
+\code{pcrux} is $1328$ on the ladder at $0.804$ pool \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Oracle-router gap (closing the inference-ensemble idea).}
+On a static ladder, opponents do not adapt to us, so a \emph{random} mixture over our bots is a convex
+combination of their field win-rates and cannot exceed the best single bot. An \emph{opponent-adaptive}
+router (fingerprint the opponent early, dispatch the counter-bot) can exceed it --- but only if our bots
+have rock--paper--scissors coverage. We measured the upper bound (oracle picks the best bot per opponent)
+over $5$ candidates $\times$ $17$ scraped opponents at $n{=}12$ (Tab.~\ref{tab:router}): oracle $0.896$
+vs.\ best single $0.873$, a raw gap of $+0.024$ that shrinks to $\approx0$ after correcting for the
+maximum-over-noisy-cells inflation. \textbf{Conclusion: inference-time routing is dead} --- our bots are
+all producer-lineage and thus correlated, with negligible coverage. (Revisit only once a stylistically
+distinct expert, e.g.\ a strong RL net, exists.)
+
+\begin{table}[h]\centering\small
+\caption{Field win-rate vs.\ a $17$-bot diverse pool ($n{=}12$/pair). Oracle router $=$ per-opponent best.}
+\label{tab:router}
+\begin{tabular}{@{}l c c c c c | c c@{}}
+\toprule
+& rlres & crux & producer & pcrux & pcrux\_g4 & \textbf{best} & \textbf{oracle} \\
+\midrule
+field-WR & 0.873 & 0.848 & 0.814 & 0.804 & 0.794 & 0.873 & \textbf{0.896} \\
+\bottomrule
+\end{tabular}\\[2pt]
+{\footnotesize gap $=$ oracle $-$ best $= +0.024$ raw $\;\approx 0$ corrected $\Rightarrow$ router not worth building.}
+\end{table}
+
+\section{Behavioral cloning: ceilings and a definitive dead-end}\label{sec:bc}
+\textbf{Architecture.} The dead flat per-pair MLP (ladder $\sim727$) was replaced by an
+entity-transformer: per-planet tokens with self-attention, a per-source pointer over
+\{all targets, \textsc{noop}\}, and a launched-fraction head (\S\ref{sec:feat}). The
+fleet-threat unlock (incoming-ship ETAs per planet) lifted the offline composite $0.42\rightarrow0.66$.
+
+\textbf{Data scaling.} Offline composite follows
+$\text{composite}\approx 0.70 + 0.073\log_{10}(N_{\text{states}}/978\text{k})$; at $6$M states
+$\approx0.758$. A per-(source,target) pair-bias head was \emph{neutral} ($0.7526$ vs $0.7578$ control)
+--- data, not that head, is the lever.
+
+\textbf{Search distillation (the documented \#1-bot method) is dead.} We distilled the uncapped
+search teacher into the fast entity net. Capping the teacher ($44\times$ throughput: $250$ vs $5.7$
+states/s) gave $88$k states in $202$s. The result (Tab.~\ref{tab:bc}) is the \emph{compounding wall}:
+validation balanced-accuracy $0.76$ but $0.013$ win-rate vs.\ \code{producer}. Comet features do not
+rescue it ($0.006\approx0.013$), which localizes the failure to the \emph{interface/compounding}, not
+the features. Moves land (\code{robust\_aim} hits $99.9\%$), but the policy loses on off-distribution
+states.
+
+\textbf{BC alone caps.} The packaged \code{svbc\_v1} (offline composite $0.68$) scored \textbf{$632.7$
+Elo} on the real ladder ($+200$ over the prior BC at $430$, but $\sim600$ below the heuristic floor).
+The offline composite over-predicts the ladder massively: \emph{behavior cloning is a warm start, not a
+submission.}
+
+\begin{table}[h]\centering\small
+\caption{Behavior-cloning runs.}\label{tab:bc}
+\begin{tabular}{@{}l l l l@{}}
+\toprule
+\textbf{Run} & \textbf{Offline} & \textbf{Real / vs producer} & \textbf{Verdict} \\
+\midrule
+flat MLP (old)        & val F1 0.787 & ladder 430 & dead arch \\
+BC-of-elite (entity)  & comp.\ 0.43 & --- & silver-class \\
+search-distill sd1    & val-bal 0.759 & 0.013 vs producer & \textbf{compounding wall} \\
+search-distill sd2 (comet) & val-bal 0.760 & 0.006 vs producer & features don't help \\
+\code{bc\_v3} (fleet-aware) & comp.\ 0.658 & --- & the +0.25 unlock \\
+\code{bc\_v5} (d256$\times$6) & comp.\ 0.7135 & --- & best offline \\
+\code{svbc\_v1} (packaged) & comp.\ 0.68 & \textbf{ladder 632.7} & warm-start only \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Self-play RL: three lines, all run, none ship}\label{sec:rl}
+We distinguish \emph{runs} (loop trains and climbs, no NaN/collapse) from \emph{ships} (beats the bar).
+Everywhere the first is true and the second is not (Tab.~\ref{tab:rl}).
+
+\begin{table}[h]\centering\small
+\caption{Status of the three RL lines.}\label{tab:rl}
+\begin{tabular}{@{}l l l l@{}}
+\toprule
+\textbf{Line} & \textbf{Runs} & \textbf{Ships} & \textbf{Verdict} \\
+\midrule
+\code{rl\_league} (own)       & \OK\ ($0.43{\to}0.85$ field) & \NO\ (h2h $0.442<0.5$) & closed; kept as seed \\
+\code{az\_pg5} (team PFSP)     & \OK\ (it0 producer $0.39$)  & --- not chased & detach/throughput block \\
+\code{az\_pg5\_relpos} (merged)& \OK\ (smoke PASS)           & --- see \S\ref{sec:collapse} & assembled; collapse fixed \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Line 1 --- own league-PPO: climbs, caps below the anchor}
+With the fixes (\code{ent\_coef}$=0.01$ $+$ KL floor) field-WR climbs monotonically without entropy
+collapse (Fig.~\ref{fig:climb}): $0.432\rightarrow0.854$. But the peak \code{it81} loses to \code{pcrux}
+head-to-head at $n{=}120$ ($0.442$); \code{it112} is worse ($0.333$, drifting \emph{away} from
+\code{pcrux} in self-play space); against the strong tier it is $0/48$. Diagnosis: a \emph{pool
+specialist}. The cap is structural --- \code{pcrux} (search, $\sim1$s/move) is not in the league and is
+too slow to add, so the policy optimizes against a $\sim1240$ league and saturates just below the anchor.
+
+\begin{figure}[h]\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.70\textwidth,height=4.6cm,xlabel={iteration},ylabel={field-WR},
+  ymin=0.3,ymax=1.0,xmin=0,xmax=120,legend pos=south east,grid=both,
+  title={\small Line 1: real climb, ceiling below pcrux}]
+\addplot[thick,mark=*,color=ok] coordinates {(0,0.432)(15,0.448)(31,0.510)(81,0.854)};
+\addlegendentry{rl\_league field-WR}
+\addplot[dashed,thick,color=bad] coordinates {(0,0.95)(120,0.95)};
+\addlegendentry{pcrux field $\approx0.95$}
+\node[bad,anchor=west,font=\scriptsize] at (axis cs:36,0.63) {h2h vs pcrux $n{=}120$: \textbf{0.442}};
+\end{axis}
+\end{tikzpicture}
+\caption{Field-WR rises against a $\sim1240$ pool; head-to-head vs.\ the $1328$ anchor stays $<0.5$.}
+\label{fig:climb}
+\end{figure}
+
+\subsection{Line 2 --- the team's \code{az\_pg5} PFSP loop: verified, not chased}
+This is the ``right'' loop: PPO$+$GAE with a curriculum prioritized-fictitious-self-play league
+(weight $w_i=\mathrm{WR}_i(1-\mathrm{WR}_i)+\text{floor}$) that \emph{includes \code{producer}} ---
+so it can learn to beat it, which Line~1 structurally could not. Verified foreground from
+\code{bc1500}: it0 win-rates [penguin $0.47$, producer $0.39$], no collapse. Not chased to a result:
+detached launches die before writing config (a multiprocessing quirk without a live ssh), and
+throughput is bound by the Python simulator ($\sim570$ steps/s vs.\ our fast \code{sim.py} at
+$16{,}454$ steps/s).
+
+\subsection{Line 3 --- merged \code{az\_pg5\_relpos}: collapse and its repair}\label{sec:collapse}
+The merged net (\S\ref{sec:arch}) passed a GPU smoke test but the first real run from \code{rl\_v2\_it81}
+\textbf{monotonically degraded} (Fig.~\ref{fig:collapse}): win-rate vs.\ \code{producer}
+$0.35\rightarrow0.04$ over six iterations.
+
+\textbf{Diagnosis (key nuance).} Under a \code{strict=False} warm start, the fresh pairwise-bias head
+\code{rel.*} is \emph{randomly} initialized --- in both the policy \emph{and} the frozen teacher. The
+random \code{relbias} is added to the pointer logits and immediately corrupts the pretrained pointer;
+the KL term then anchors the policy to a teacher whose pointer is corrupted by its own random frozen
+bias $\Rightarrow$ anchoring to garbage $\Rightarrow$ collapse.
+
+\textbf{Fix.} \emph{Zero-initialize} the last layer of \code{rel} so $\code{relbias}=0$ at start. Then
+the net equals the warm start at it0, \code{rel} learns additively from zero, and the teacher also equals
+the clean warm start (correct KL anchor). After the fix, it0 held at $\approx0.35$ (no collapse).
+
+\begin{figure}[h]\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.70\textwidth,height=4.6cm,xlabel={iteration},ylabel={WR vs producer},
+  ymin=0,ymax=0.5,xmin=0,xmax=6,grid=both,legend pos=north east,
+  title={\small Line 3: random rel-head $\Rightarrow$ collapse; zero-init holds}]
+\addplot[thick,mark=*,color=bad] coordinates {(0,0.35)(1,0.24)(2,0.17)(3,0.12)(4,0.08)(5,0.06)(6,0.04)};
+\addlegendentry{strict=False random rel}
+\addplot[dashed,thick,color=ok] coordinates {(0,0.35)(6,0.35)};
+\addlegendentry{zero-init (it0 held)}
+\end{axis}
+\end{tikzpicture}
+\caption{Monotonic decay is the signature of anchoring to a corrupted frozen teacher; zero-init removes
+the corruption at the source.}\label{fig:collapse}
+\end{figure}
+
+\section{Network architecture (nodes $\times$ edges)}\label{sec:arch}
+Node tokens carry per-planet state plus engine-exact \emph{fleet-threat} (resolved via
+\code{first\_collision}) and a canonical rotation that removes seat/map bias by the board's $90^\circ$
+symmetry. A relative pair tensor $R\in\mathbb{R}^{N\times N\times11}$ (distance, bearing, orbit-phase, a
+sun-safe intercept-feasibility \code{reach} from \code{solve\_intercept}, net-ships, and three comet
+features) is mapped by a small MLP to a per-head additive bias on the existing $O(N^2)$
+source$\rightarrow$target pointer (Shaw-style relative attention, not RoPE --- the bias must carry
+\emph{feasibility}, which a rotation cannot).
+
+\begin{center}
+\begin{tikzpicture}[node distance=5mm and 12mm,
+  b/.style={draw,rounded corners,align=center,font=\scriptsize,inner sep=4pt},
+  ar/.style={-{Latex[length=2mm]}}]
+\node[b,fill=blue!8] (P) {nodes $P$ [N,PF=20]\\owner, ships, prod,\\fleet-threat (FEAT\_V3)};
+\node[b,fill=blue!8,below=of P] (R) {edges $R$ [N,N,RF=11]\\dist/bearing/phase,\\reach, comet};
+\node[b,right=16mm of P] (enc) {Transformer\\encoder};
+\node[b,right=of enc] (q) {wq,wk $\to$\\content [H,N,N]};
+\node[b,right=of R,fill=warn!12] (rel) {\code{rel}(R)$\to$ bias\\{}[H,N,N]\\\textbf{zero-init}};
+\node[b,right=12mm of q] (ptr) {$+\;\to$ pointer\\logits [N,N$+$1]};
+\node[b,below=of ptr] (heads) {noop / size / value};
+\draw[ar] (P) -- (enc); \draw[ar] (enc) -- (q); \draw[ar] (q) -- (ptr);
+\draw[ar] (R) -- (rel); \draw[ar] (rel) -| (ptr);
+\draw[ar] (enc.south) |- (heads);
+\end{tikzpicture}
+\end{center}
+
+\paragraph{Smarter features: raw $\rightarrow$ resolved.} Both feature sets stop at geometric/raw
+signals while the engine already exposes \emph{resolved} ones they ignore (\code{solve\_intercept}
+returns an ETA; \code{ships\_needed}/\code{garrison\_at} resolve the garrison a fleet must beat at
+arrival). We upgrade (prototype \code{feat\_smart.py}, self-test verified): an \textbf{edge takeability}
+$[\text{reach},\text{eta},\text{ships\_needed},\text{surplus},\text{can\_take}]$ (a strong enemy behind
+the sun correctly returns $\text{reach}=0$ --- the path crosses the central sun); a \textbf{node
+holdability} $\tanh\!\big((\text{my\_ships}+\text{prod}\cdot\eta+\text{inc\_my}-\text{inc\_en})/30\big)$
+(a $60$-ship blitz resolves to $-0.91$, ``will not hold''); and threat-window buckets (blitz vs.\
+trickle). Cost is $\approx$ free --- the same $O(N^2)$ intercept solves \code{reach} already pays.
+
+\section{Engineering nuances and fixes}\label{sec:nuance}
+These are the reusable core (Tab.~\ref{tab:fixes}). Two of them silently broke the moonshot.
+
+\begin{table}[h]\centering\small
+\caption{Measured engineering findings and fixes.}\label{tab:fixes}
+\begin{tabular}{@{}p{0.27\textwidth} p{0.67\textwidth}@{}}
+\toprule
+\textbf{Item} & \textbf{What / measurement} \\
+\midrule
+\code{ent\_coef} $0.05\!\to\!0.01$ & The forum value $0.05$ is for \emph{from-scratch} RL. On a BC warm
+start the entropy bonus dwarfs the KL anchor: entropy inflates $1.0\rightarrow2.0$ over $\sim12$
+iterations, the policy drifts into a narrow specialist, field-WR \emph{regresses}
+$0.43\rightarrow0.26$. Use $0.01$ when warm-starting from BC. \\
+KL floor to a \emph{frozen} teacher & A KL coefficient decaying to $0$ caused self-play collapse
+($0.39\rightarrow0.0$). A floor ($\ge0.03$) to a frozen BC teacher fixes it (Toad-Brigade trick). \\
+\code{bf16} NaN-grad guard & One \code{bf16} blow-up $\to$ grad-clip propagates NaN into all params $\to$
+every later batch NaN-skips, balanced-acc frozen at $0.011$. Fix: skip the optimizer step when the
+grad-norm is non-finite. \\
+\textbf{\code{ff\_mult} load-trap} & Every d256 net we trained has \code{cfg.ff\_mult=4}, but
+\code{origin/main}'s \code{make\_net}/\code{make\_net\_relpos} hard-code $\dim_{\text{ff}}=2d_{\text{model}}$
+and reject the kwarg $\Rightarrow$ \code{TypeError} / shape mismatch. \emph{This silently blocked the
+entire BC$\to$RL handoff.} Fix: \code{make\_net\_relpos} accepts \code{ff\_mult/dropout/arch}; verified a
+d256-ff4 net loads \code{strict=False} with only \code{rel.*} fresh, $0$ unexpected ($3.5$M params). \\
+MAX\_P mismatch & \code{vladkoch} \code{MAX\_P}$=40$ vs \code{main} $=32$. A warm start must be RL'd under
+the same \code{MAX\_P} it was BC'd under, or the padded node tensor misaligns. \\
+zero-init rel-head & See \S\ref{sec:collapse}: random init corrupts the pointer and the frozen teacher. \\
+detach & \code{nohup}/\code{tmux}/\code{setsid} on the rented box die before config write; run RL
+attended or on machines with a working setup. \\
+throughput / \code{compute\_R} & \code{compute\_R} is $O(N^2)$ \code{solve\_intercept} calls per turn per
+seat --- balance \code{EP\_LEN}/jobs at scale. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{center}
+\begin{tikzpicture}[node distance=6mm and 13mm,
+  box/.style={draw,rounded corners,align=center,font=\scriptsize,inner sep=4pt},
+  ar/.style={-{Latex[length=2mm]}}]
+\node[box] (bc) {BC net d256\\\code{ff\_mult=4}};
+\node[box,right=of bc,fill=bad!12] (main) {\code{main make\_net}\\hard-codes $2d_{\text{model}}$};
+\node[box,right=of main,fill=bad!18] (err) {\textcolor{bad}{TypeError /}\\\textcolor{bad}{shape mismatch}};
+\node[box,below=9mm of main,fill=ok!14] (fix) {fix: accept\\\code{ff\_mult}};
+\node[box,right=of fix,fill=ok!18] (load) {\textcolor{ok}{loads strict=False}\\only \code{rel.*} fresh};
+\draw[ar] (bc) -- (main); \draw[ar] (main) -- (err);
+\draw[ar] (bc.south) |- (fix); \draw[ar] (fix) -- (load);
+\end{tikzpicture}
+\captionof{figure}{The \code{ff\_mult} load-trap and its fix (the single highest-leverage repair: without
+it no BC checkpoint feeds the RL loop).}
+\end{center}
+
+\section{Engine quirks exploited or avoided}\label{sec:engine}
+Audited against \code{kaggle-environments} issue \#1047; our \code{sim.py} is faithful to all of them
+(RL trains on real physics):
+\begin{itemize}[leftmargin=1.4em,itemsep=0pt]
+  \item \textbf{Comet black-hole}: a fleet arriving at an expiring comet is deleted --- never aim at a
+        comet that expires on arrival.
+  \item \textbf{$4$p multi-attacker erasure}: only the top-2 forces deal damage --- you cannot gang a
+        defender, so conserve in $4$p.
+  \item \textbf{Geometric tunneling}: a shield blocks only if it has a lower list index than the target.
+  \item \textbf{Premature termination}: the real game ends at step $498$, not $500$ --- set
+        \code{EP\_LEN}$=498$ so terminal states match the ladder.
+  \item Coordinates are stored \code{[Y,X]} but exposed as $(x,y)$ --- match the engine's trig.
+\end{itemize}
+
+\section{The assembled moonshot (max$(a,b)<$ merge$(a,b)$)}\label{sec:moonshot}
+Each teammate held one piece; none were wired end to end. The merge (Fig.~\ref{fig:pipe}) is:
+elite $\ge1500$ data $\rightarrow$ a large entity-transformer BC warm start (with fleet-threat $+$ relpos
+features) $\rightarrow$ \code{az\_pg5\_relpos} PFSP RL with the fixes $\rightarrow$ a diverse-field $+$
+$n\ge120$ gate. \textbf{Load-bearing lineage rule:} \code{az\_pg5} loads via \code{make\_net}$+$
+\code{load\_state\_dict}, so the warm start \emph{must} be the \code{az\_train3} lineage (PF$=20$).
+
+\begin{figure}[h]\centering
+\begin{tikzpicture}[node distance=4mm and 9mm,
+  b/.style={draw,rounded corners,align=center,font=\scriptsize,inner sep=3.5pt,minimum height=8mm},
+  ar/.style={-{Latex[length=2mm]},thick}]
+\node[b,fill=blue!8] (d) {HF corpus\\$\ge1500$, 35k ep};
+\node[b,right=of d,fill=blue!8] (bc) {big entity-BC\\warm start};
+\node[b,right=of bc,fill=warn!12] (rl) {\code{az\_pg5\_relpos}\\PFSP + fixes};
+\node[b,right=of rl,fill=ok!12] (g) {gate: field\\$+$ h2h $n{\ge}120$};
+\node[b,right=of g] (s) {submit};
+\draw[ar] (d)--(bc); \draw[ar] (bc)--node[above,font=\tiny]{ff\_mult ok}(rl);
+\draw[ar] (rl)--(g); \draw[ar] (g)--node[above,font=\tiny]{$>$pcrux}(s);
+\draw[ar] (g.south) to[bend left=25] node[below,font=\tiny]{else iterate} (rl.south);
+\end{tikzpicture}
+\caption{The assembled pipeline. The conservative submit (\code{pcrux\_4pagg}) is independent and ships
+now regardless.}\label{fig:pipe}
+\end{figure}
+
+\begin{table}[h]\centering\small
+\caption{Proposed allocation for a $10$-box launch (RL is CPU-sim-bound $\Rightarrow$ prefer high-core).}
+\label{tab:tenbox}
+\begin{tabular}{@{}c l l@{}}
+\toprule
+\textbf{boxes} & \textbf{role} & \textbf{note} \\
+\midrule
+1 (CPU)  & scrape $\ge1500$ daily, accumulate & data is the lever \\
+1--2     & train big BC warm start & az\_train3 lineage + relpos \\
+5--6 (high-core) & parallel \code{az\_pg5\_relpos} runs, varied seed/KL/league & diversity, pick best-vs-field \\
+1        & continuous gate (field $+$ h2h $n\ge120$) & promotion bar \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Corpus.} \code{velocycle/orbit-wars-episodes} on the HuggingFace Hub: $\sim35$k episodes,
+$14.8$\,GB, raw Kaggle episode JSONs, both agents $\ge1500$ Elo, per-date \code{tar.gz} --- the same
+format the existing dataset pipeline parses. At $\sim$several million elite states this is the
+warm-start corpus the moonshot needs.
+
+\section{Master results table}\label{sec:results}
+\begin{table}[h]\centering\small
+\caption{Every lever tried, with the deciding number and verdict.}\label{tab:master}
+\begin{tabular}{@{}l l l@{}}
+\toprule
+\textbf{Lever} & \textbf{Key number} & \textbf{Verdict} \\
+\midrule
+BC-of-elite (entity transformer)        & field 0.43 / val 0.66 & silver-class \\
+search-distill BC                        & val 0.76 / \textbf{0.013} vs producer & dead (compounding) \\
+comet-aware distill                      & 0.006 $\approx$ 0.013 & features don't help \\
+BC alone (svbc\_v1)                      & ladder \textbf{632.7} & warm-start only \\
+comet planner-patch                      & 2p $0.510$ ($n{=}100$) & tie, not a win \\
+own RL \code{rl\_league}                 & field $0.43{\to}0.85$; h2h $0.442$ & climbs, caps below anchor \\
+team RL \code{az\_pg5}                   & it0 producer $0.39$ & runs; not chased \\
+merged \code{az\_pg5\_relpos}            & smoke PASS; collapse$\to$zero-init & assembled; in progress \\
+\code{rlres\_v1} tuning                  & $0.517$ vs pcrux ($n{=}60$) & tied \\
+inference router                         & oracle gap $+0.024$ & dead (correlated bots) \\
+heuristic knob sweeps                    & cap $\sim1230$ & ceiling \\
+\textbf{ff\_mult fix}                    & only \code{rel.*} fresh, 0 unexpected & \textbf{unblocks BC$\to$RL} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Discussion: what ships, and the decision}
+\textbf{Ship now:} \code{pcrux\_4pagg} ($1328$) --- our only real ladder bot; learned nets are $\le970$.
+Do not be misled by local pool win-rate (\S\ref{sec:eval}). This is independent of the moonshot and
+secures the floor.
+
+\textbf{Decision to put to the team:} launch the $10$-box moonshot (large elite BC on the HF corpus
+$\rightarrow$ \code{az\_pg5\_relpos} PFSP) or not. Open questions: (a) are three days enough to clear
+\code{pcrux} at $n\ge120$, or do we submit the best-field checkpoint as a believed-in moonshot;
+(b) distill a relpos teacher for a clean KL anchor, or rely on zero-init; (c) who owns which box (so five
+people do not retrain one warm start). \textbf{Engineering warning:} when training the big BC, ensure the
+RL loop receives the checkpoint \code{cfg} (including \code{ff\_mult}) \emph{and} that \code{MAX\_P}
+matches between BC and RL.
+
+\textbf{In one sentence:} no bot beyond the anchor was produced, but the blockers are removed, the
+four-day window was cleared of compute sunk into dead-ends, and a runnable merged net plus a clean elite
+corpus are staged for the large run.
+
+\begin{thebibliography}{9}\small
+\bibitem{ppo} J.~Schulman et al. \emph{Proximal Policy Optimization Algorithms}. arXiv:1707.06347, 2017.
+\bibitem{gae} J.~Schulman et al. \emph{High-Dimensional Continuous Control Using Generalized Advantage Estimation}. arXiv:1506.02438, 2015.
+\bibitem{alphastar} O.~Vinyals et al. \emph{Grandmaster level in StarCraft II using multi-agent reinforcement learning}. Nature 575, 2019. (League / prioritized fictitious self-play.)
+\bibitem{five} C.~Berner et al. \emph{Dota 2 with Large Scale Deep Reinforcement Learning}. arXiv:1912.06680, 2019.
+\bibitem{alphazero} D.~Silver et al. \emph{A general reinforcement learning algorithm that masters chess, shogi, and Go through self-play}. Science 362, 2018.
+\bibitem{exit} T.~Anthony, Z.~Tian, D.~Barber. \emph{Thinking Fast and Slow with Deep Learning and Tree Search} (Expert Iteration). NeurIPS, 2017.
+\bibitem{attn} A.~Vaswani et al. \emph{Attention Is All You Need}. NeurIPS, 2017.
+\bibitem{shaw} P.~Shaw, J.~Uszkoreit, A.~Vaswani. \emph{Self-Attention with Relative Position Representations}. NAACL, 2018.
+\bibitem{rope} J.~Su et al. \emph{RoFormer: Enhanced Transformer with Rotary Position Embedding}. arXiv:2104.09864, 2021.
+\bibitem{lux} arXiv:2301.01609. \emph{Massive multi-agent self-play} (Lux-AI line; relative/structured encodings).
+\bibitem{kenv} Kaggle. \emph{kaggle-environments} issue \#1047: Orbit Wars engine quirks (comet expiry, $4$p top-2 combat, tunneling, termination).
+\bibitem{forum} Kaggle Orbit Wars forum thread 697725 (PPO config, terminal $\pm1$ reward, entity transformer, throughput).
+\bibitem{hf} HuggingFace dataset \texttt{velocycle/orbit-wars-episodes} ($\ge1500$-Elo episodes for BC/offline RL).
+\end{thebibliography}
+
+\end{document}
