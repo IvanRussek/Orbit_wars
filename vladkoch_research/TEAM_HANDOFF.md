@@ -56,3 +56,27 @@ stuck 0.011. Fix = skip the step when grad-norm is non-finite (`bc_elite2`). az_
 Search-distill BC at scale: val-bal 0.76 but **0.013 vs producer** (compounding wall). Comet features
 don't rescue it (0.006 ≈ 0.013). BC-alone is post-lock. The path is RL self-play (yours) + the
 heuristic medal pair (pcrux). Comet fix for pcrux is in `COMET_FIX_SPEC.md` / `submissions/pcrux_comet/`.
+**Comet planner-patch now SETTLED (don't re-run it):** decisive A/B pcrux_comet vs pcrux_4pagg =
+2P n=100 **0.510** (coin flip), 4P n=60 0.367 — safe/no-regression but NOT a win. The comet value was
+the diagnosis -> Ivan's relpos-comet RF11 (richer features), not the planner patch. **pcrux_4pagg stays
+the conservative medal bot.**
+
+## 9. Vast.ai usage rules (Dmitrii's key; we share the box)
+- **Right box:** RTX 3060 / 80-core / 94GB, ~$0.187/h, **cuda-12.4 image (driver >=550 open-ended)**.
+  Do NOT take a cuda-13 image — driver 595 fell outside REQUIRE_CUDA bands -> `cuInit 999` wedge
+  (NVIDIA_VISIBLE_DEVICES=void). az_pg5/RL is CPU-sim-bound -> high-core matters more than big GPU.
+- **Never idle:** local watchdog `orchestration/vast_autostop.sh <inst> <port> <host>` gases the box
+  after ~12 min idle. Re-launch it each time the box (re)starts. Gas manually whenever no job runs.
+- **Key safety:** VAST_KEY lives in `vladkoch_research/.env` (GITIGNORED) — never echo/commit it.
+- **Detach caveat:** az_pg5 would NOT survive nohup/tmux/setsid on the box (dies pre-config-write,
+  multiprocessing quirk). **Run RL attended** (held-ssh foreground as a local-bg task) OR on Dmitrii's
+  10 machines where Ivan's setup detaches. Spend so far this push: ~$2.68 / $13.76 (left $11.08).
+
+## 10. File index (branch `vladkoch`)
+- Eval (the honest metric): `src/gate_pool.py` (field WR), `src/tournament.py` (RPS matrix), `field_gate.py`.
+- RL: `src/rl_league.py` (my loop+fixes), team `az_pg5.py` (THE loop, PFSP+producer-in-league).
+- Search: `src/search_actor.py` (1-ply value search, the #1-bot edge; needs a strong value net first).
+- Comet: `COMET_FIX_SPEC.md`, `comet_planner.patch`, `submissions/pcrux_comet/` (gated CX_COMET).
+- Reports: `TEAMMATE_REPORT.md` (all levers+numbers+attributions), `STATUS_AND_GOLD_PATH.md` (gold path),
+  `results/session_2026-06-18b.md` (raw run log). Peak RL net: `models_local/rl_peak/rl_v2_it81.pt`.
+- Submit (conservative): `tar -czf submission.tar.gz -C submissions/pcrux_4pagg .`
