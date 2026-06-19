@@ -15,6 +15,7 @@ import argparse
 import os
 import re
 import shutil
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -35,6 +36,8 @@ try:
         sys.path.insert(0, _HERE)
 except NameError:
     pass
+
+os.environ["FEAT_V"] = "{feat_v}"   # eval env has no FEAT_V -> features.py defaults to 1 (DP17); pin the ckpt's version BEFORE importing svlib
 
 import svlib
 from svlib.infer import BCAgent
@@ -60,7 +63,7 @@ def _copy_rewrite(src, dst, subs):
         f.write(txt)
 
 
-def build(ckpt, tag, defend, noop_bias):
+def build(ckpt, tag, defend, noop_bias, feat_v):
     out = os.path.join(SUBS, f"svbc_{tag}")
     lib = os.path.join(out, "svlib")
     if os.path.exists(out):
@@ -91,7 +94,7 @@ def build(ckpt, tag, defend, noop_bias):
 
     shutil.copy(os.path.join(MODELS, f"{ckpt}.pt"), os.path.join(lib, "model.pt"))
     with open(os.path.join(out, "main.py"), "w") as f:
-        f.write(MAIN_TEMPLATE.format(tag=tag, defend=defend, noop_bias=noop_bias))
+        f.write(MAIN_TEMPLATE.format(tag=tag, defend=defend, noop_bias=noop_bias, feat_v=feat_v))
     print(f"[pkg] built {out}")
     return out
 
@@ -119,7 +122,7 @@ assert "DONE" in st[0] or "ACTIVE" in st[0], "agent crashed: " + st[0]
 assert nmoves > 15, "agent made too few moves (inert?): " + str(nmoves)
 print("SELFTEST OK")
 '''
-    r = subprocess.run(["python", "-c", code], capture_output=True, text=True,
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                        env={**os.environ, "OMP_NUM_THREADS": "1"})
     tail = "\n".join(l for l in (r.stdout + r.stderr).splitlines()
                      if "OpenSpiel" not in l and "INFO" not in l)[-1500:]
@@ -133,9 +136,10 @@ def main():
     ap.add_argument("--tag", default="v1")
     ap.add_argument("--defend", type=float, default=2.0)
     ap.add_argument("--noop-bias", type=float, default=0.0)
+    ap.add_argument("--feat-v", default="3")   # MUST match the ckpt's training FEAT_V (v3=DP27)
     ap.add_argument("--no-test", action="store_true")
     args = ap.parse_args()
-    out = build(args.ckpt, args.tag, args.defend, args.noop_bias)
+    out = build(args.ckpt, args.tag, args.defend, args.noop_bias, args.feat_v)
     if not args.no_test:
         ok = selftest(out)
         print("[pkg]", "PASS" if ok else "FAIL")

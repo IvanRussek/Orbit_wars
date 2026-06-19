@@ -83,9 +83,12 @@ def main():
     tr, ntr = load_split(args.data, "train", args.min_rating, args.max_step)
     va, nva = load_split(args.data, "val", args.min_rating, args.max_step)
     print(f"[train] dev={dev} train={ntr} val={nva} min_rating={args.min_rating}")
+    # num_workers=0: data is already an in-RAM TensorDataset (batches = tensor
+    # slicing, no decompression) so workers give ~nothing AND fork-deadlock under
+    # multi-job CPU contention (workers wedge in poll(), GPU starves to 0%).
     trl = DataLoader(tr, batch_size=args.bs, shuffle=True, drop_last=True,
-                     num_workers=4, pin_memory=True)
-    val = DataLoader(va, batch_size=1024, shuffle=False, num_workers=2)
+                     num_workers=0, pin_memory=True)
+    val = DataLoader(va, batch_size=1024, shuffle=False, num_workers=0)
 
     model = BCPolicy(args.d_model, args.layers, args.heads, args.ff, args.dropout,
                      args.pair_bias).to(dev)
