@@ -85,9 +85,11 @@ def main():
     ap.add_argument("--min-step", type=int, default=1)
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     ap.add_argument("--tag", default="v1")
+    ap.add_argument("--src", default="*", help="subdir glob under raw/ (e.g. 'strong*')")
     args = ap.parse_args()
 
-    files = sorted(glob.glob(os.path.join(RAW, "*", "*.json")))
+    files = sorted(glob.glob(os.path.join(RAW, args.src, "*.json")))
+    files = [f for f in files if "meta.json" not in os.path.basename(f)]
     if args.max_files:
         files = files[:args.max_files]
     print(f"[ds] {len(files)} replay files")
