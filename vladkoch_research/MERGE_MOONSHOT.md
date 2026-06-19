@@ -15,13 +15,38 @@ them end-to-end. This doc = the assembled pipeline + exact code sources + machin
 
 ## The single mechanistic reason merge > max
 - BC alone CAPS: `svbc_v1` local composite 0.68 → **ladder 632** (heuristics are ~1230). BC = warm-start only.
-- Self-play FROM BC DEGRADES: Max's `sv/selfplay.py` → entropy explodes 5→9.5, launch collapses to NOOP
-  0.04-0.09. Cause = KL_C=0.05 with **no floor** → anchor fades → drift off the BC manifold. (Same trap
-  my `rl_league` hit before I added the floor.)
+- Self-play FROM BC DEGRADES (in a no-floor loop): Max's `sv/selfplay.py` → entropy explodes 5→9.5,
+  launch collapses to NOOP 0.04-0.09. Cause = KL_C=0.05 with **no floor** → anchor fades → drift. (Same
+  trap my `rl_league` hit before I added the floor.) **NOTE:** `az_pg5`'s KL is a FIXED constant
+  (KL_C=0.3, no decay) → it is already protected from this; my KL-floor there is a guard for any lowered-KL
+  config. So az_pg5's merge value = **relpos/comet features + big elite warm-start + PFSP-incl-producer**,
+  not the floor per se.
 - Heuristics CAP ~1230 (knob sweeps plateau at 0.91 pool / ~1230 ladder).
-- The ONLY config shown to CLIMB without degrading = BC-warmstart + **PFSP league incl producer** +
-  **KL-floor to a FROZEN teacher** + ent0.01 (my `rl_league`: 0.43→0.85 field). It has **never been run
-  on the big BC base, with relpos features**. That untested cell = the moonshot.
+- The config shown to CLIMB without degrading = BC-warmstart + **PFSP league incl producer** + fixed/floored
+  KL to a FROZEN teacher + ent0.01 (my `rl_league`: 0.43→0.85 field). It has **never been run on the big BC
+  base, with relpos features**. That untested cell = the moonshot.
+
+## VERIFIED — integration smoke-test PASS (2026-06-19, GPU)
+Built `az_pg5_relpos.py` (az_pg5 + the RELPOS_INTO_PG5 5-step graft + KL-floor) in a throwaway worktree off
+`main`, ran 2 iters from a strict=False warm-start. **Composes + runs, no NaN, no launchrate collapse.**
+- `compute_R(planets, av, me, comet_ids=, comets=)` → `(MAX_P, MAX_P, RF)` = **(32, 32, 11)** f32.
+  **MAX_P=32 on main** (not 40), PF=20, GF=8, RF=11 — consistent across az_train3/az_train/az_relpos.
+- relpos net forward = `net(P, M, G, R)`; `make_net_relpos(torch, nn, **cfg, pf=20, gf=8)`; 90,823 params
+  (+1,028 `rel` MLP vs absolute net). Single forward: logits (1,32,33), size (1,32), value (1,), no NaN.
+- **strict=False warm-start clean:** only fresh keys = `rel.{0,2}.{weight,bias}`, **0 unexpected**; shared
+  layers (embed/enc/wq/wk/noop/size/val) load warm; `rel` receives gradients (norm 4.63 after 2 iters).
+- The **5 grafts** (exact): (1) `import az_relpos as RP`; `_load_net` builds `RP.make_net_relpos(...,pf=AZ.PF,
+  gf=AZ.GF)` + `load_state_dict(strict=False)`. (2) `_fwd(net,state,me,step,av)` computes
+  `R=RP.compute_R(planets,av,me,comet_ids=state.get("comet_planet_ids",[]),comets=state.get("comets",[]))`,
+  calls `net(P_t,M_t,G_t,R_t)`, stores R in `rec`. (3) thread R through `_gen_batch` + the PPO train batch +
+  value pass; `_gae` unchanged. (4) **teacher is ALSO a relpos net → `teacher(P_,M_,G_,Rp_)`** (4-arg).
+  (5) warm-start strict=False. KL-floor: `kl_c = max(float(os.environ.get("KL_FLOOR","0.05")), kl_c)`.
+- **Launch caveats found:** (a) default `OPP="greedy_v3,penguin_v1,producer_v2s"` — `greedy_v3` is NOT in
+  `submissions/` (fails soft, silently drops it) → set `OPP=penguin_v1,producer_v2s` or add greedy_v3.
+  (b) `compute_R` is O(N²) `solve_intercept` per turn/seat = the gen cost → balance EP_LEN/jobs at scale.
+  (c) teacher's `rel` head is random-but-frozen under strict=False; for a clean KL anchor, distill a relpos
+  teacher first (RELPOS_INTO_PG5 option 4b).
+- Env: repo-root `.venv/bin/python` has torch + kaggle_environments. Verified on `dev=cuda`.
 
 ## The assembled pipeline (4 stages)
 **Lineage rule (load-bearing):** az_pg5 does `AZ.make_net(...); net.load_state_dict(d["state"])`
