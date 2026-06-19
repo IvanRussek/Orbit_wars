@@ -1,0 +1,7 @@
+=== ROUTER GAP  n=12/pair  cands=6 opps=17 jobs=12 ===
+             ajayrao43 echloepri hellburne kuni05_pr marwanash multifocu penguin06 pilkwang_ roman_bet roman_str romantamr safar1_lb shuming_e shummingf slawekbie suneetsai vickimar_   field
+pcrux_4pagg       1.00      1.00      1.00      0.33      1.00      0.58      1.00      0.75      0.42      0.42      1.00      1.00      0.83      1.00      0.33      1.00      1.00   0.804   [586s]
+producer_v2s      1.00      1.00      1.00      0.50      1.00      0.58      1.00      0.67      0.50      0.50      1.00      1.00      0.58      1.00      0.50      1.00      1.00   0.814   [783s]
+rlres_v1          1.00      1.00      1.00      0.75      1.00      0.42      1.00      0.67      0.75      0.75      1.00      1.00      0.75      1.00      0.75      1.00      1.00   0.873   [985s]
+crux_v1           1.00      1.00      1.00      0.58      1.00      0.50      1.00      0.58      0.75      0.67      1.00      1.00      0.75      1.00      0.58      1.00      1.00   0.848   [1443s]
+pcrux_g4          1.00      1.00      1.00      0.42      0.92      0.50      1.00      0.83      0.33      0.33      1.00      1.00      0.83      1.00      0.33      1.00      1.00   0.794   [1959s]

@@ -41,11 +41,15 @@ ELO is non-linear in margin: variance helps when you're the underdog, hurts when
   underdog. Vs weaker, *reduce* variance (consolidate, convert leads, avoid the comet black-hole / 4P
   multi-attacker erasure). A small risk-knob conditioned on score-diff + estimated opp strength.
 
-### C. Opponent-adaptive router / mixture-of-experts at inference (the merge>max lever)
-If §2's oracle gap is real: build a light gate. Fingerprint the opp from the first ~10-20 turns (features:
-launch rate, expansion speed, aggression, target selection) → route to the counter-bot among
-{pcrux, producer, rlres, crux, ...}. Even a coarse 3-way router captures most of the oracle gap.
-Cost: one classifier + a dispatch wrapper; existing bots; no training of the bots themselves.
+### C. Opponent-adaptive router / mixture-of-experts at inference (the merge>max lever) — MEASURED: DEAD
+Idea: fingerprint the opp early → route to the counter-bot among {pcrux, producer, rlres, crux, ...}.
+**Measured 2026-06-19 (`router_gap.py`, 5 candidates × 17-bot field, n=12):** field-WR rlres 0.873 >
+crux 0.848 > producer 0.814 > pcrux 0.804 > pcrux_g4 0.794; **oracle router = 0.896, gap = +0.024 raw**,
+and n=12 max-over-5 inflates the oracle by ~+0.03-0.05 ⇒ **true gap ≈ 0**. Reason: our bots are all
+producer-lineage → highly correlated → almost no RPS coverage; where they differ it's small and only on
+mid-tier opps (kuni/roman/slawek/shuming ~1100-1240). A router cannot beat the best single bot. **Dropped.**
+(A router would help only with genuinely diverse experts — e.g. a future RL net that plays a different
+style than the search lineage. Re-measure once the moonshot produces one.)
 
 ### D. Put the real ladder pool INTO the RL league (exploit, don't just self-play)
 Pure self-play → Nash → may tie the field. az_pg5's PFSP already includes producer; **add the scraped
@@ -70,13 +74,16 @@ our own pcrux/producer as 1300-class anchors) and select on **worst-case vs the 
 the weak pool. Add scraped top-100 bots if we can.
 
 ## 4. Recommended cheap path (no big spend, this week)
-1. **Measure the oracle-router gap** (running: `router_gap.py`). Decides C.
-2. If gap is real → build the **opponent-adaptive router** over existing bots → a cheap intermediate
-   submit that beats pcrux without any training. (merge>max, empirically.)
-3. **Antithetic-seed, n≥120, LCB selection** in all gates → stop leaking ELO to noise (B is free).
-4. For the moonshot whenever it launches: **D** (scraped pool in the PFSP league) + **F** (diverse
-   population) are near-free config changes with the biggest exploitation EV.
-5. **E** (search on value) once az_pg5 yields a value net — the cheapest post-training multiplier.
+1. ~~Measure the oracle-router gap~~ DONE → gap ≈ 0 (C is dead until we have a stylistically-diverse expert).
+2. **Antithetic-seed, n≥120, LCB selection** in all gates → stop leaking ELO to noise (B is free; biggest
+   cheap real win left — our n=40→0.675 vs n=120→0.442 flip is exactly this leak).
+3. For the moonshot whenever it launches: **D** (scraped `opponents/` pool in the PFSP league) + **F**
+   (diverse population) are near-free config changes with the biggest exploitation EV.
+4. **E** (search on value) once az_pg5 yields a value net — the cheapest post-training multiplier.
+5. Side note from the gap run: **rlres_v1 is the most robust vs the contested strong-tier** (kuni/roman/
+   slawek all 0.75) and tops pool field-WR (0.873) — but pool-WR ≠ ladder (pcrux is 1328 at 0.804 pool;
+   10/17 pool bots lose 100% to everyone, so field-WR over-weights easy opps). rlres≈pcrux h2h (tied) ⇒
+   not a submit upgrade, but it is our most field-robust learned bot — a good league opponent / diversity seed.
 
 ## 5. What NOT to do (settled)
 Random per-game mixtures (convexity, §2). Single-opponent / producer-mirror gates (anti-correlate ladder).

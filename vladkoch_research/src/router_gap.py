@@ -69,26 +69,20 @@ def main():
     jobs = int(sys.argv[2]) if len(sys.argv) > 2 else 16
     cands = {c: p for c, p in _candidate_paths().items() if os.path.exists(p)}
     opps = _opponent_paths()
-    tasks = []
-    for cn, cp in cands.items():
-        for on, op in opps.items():
-            for i in range(n):
-                tasks.append((cn, cp, on, op, 20000 + i, i % 2))
     wins = {c: {o: 0 for o in opps} for c in cands}
     cnt = {c: {o: 0 for o in opps} for c in cands}
     t0 = time.time()
+    print(f"=== ROUTER GAP  n={n}/pair  cands={len(cands)} opps={len(opps)} jobs={jobs} ===", flush=True)
+    print("            " + "".join(f"{o[:9]:>10}" for o in opps) + "   field", flush=True)
     with ProcessPoolExecutor(max_workers=jobs, initializer=_init) as ex:
-        for cn, on, w in ex.map(_game, tasks):
-            wins[cn][on] += w
-            cnt[cn][on] += 1
-    print(f"\n=== ROUTER GAP  n={n}/pair  cands={len(cands)} opps={len(opps)}  [{time.time()-t0:.0f}s] ===", flush=True)
-    hdr = "            " + "".join(f"{o[:9]:>10}" for o in opps)
-    print(hdr)
-    for c in cands:
-        row = f"{c[:12]:12}"
-        for o in opps:
-            row += f"{wins[c][o]/cnt[c][o]:10.2f}"
-        print(row)
+        for cn, cp in cands.items():
+            tasks = [(cn, cp, on, op, 20000 + i, i % 2) for on, op in opps.items() for i in range(n)]
+            for _, on, w in ex.map(_game, tasks):
+                wins[cn][on] += w
+                cnt[cn][on] += 1
+            row = f"{cn[:12]:12}" + "".join(f"{wins[cn][o]/cnt[cn][o]:10.2f}" for o in opps)
+            fw = sum(wins[cn].values()) / sum(cnt[cn].values())
+            print(row + f"{fw:8.3f}   [{time.time()-t0:.0f}s]", flush=True)
     field_wr = {c: sum(wins[c].values()) / sum(cnt[c].values()) for c in cands}
     best_single = max(field_wr, key=field_wr.get)
     oracle = sum(max(wins[c][o] / cnt[c][o] for c in cands) for o in opps) / len(opps)
