@@ -31,10 +31,10 @@ _RATINGS = {}
 
 
 def _worker(args):
-    path, min_rating, min_step = args
+    path, min_rating, min_step, both = (args + (False,))[:4]
     out = {k: [] for k in ("tokens", "pmask", "smask", "gvec", "tgt", "frac",
                            "won", "rating", "pc", "step")}
-    for s in iter_replay(path, ratings=_RATINGS, winners_only=True,
+    for s in iter_replay(path, ratings=_RATINGS, winners_only=not both,
                          min_rating=min_rating, min_step=min_step):
         ft = featurize(s.obs, s.seat, s.pc)
         if not ft["smask"].any():
@@ -86,6 +86,7 @@ def main():
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 4) - 2))
     ap.add_argument("--tag", default="v1")
     ap.add_argument("--src", default="*", help="subdir glob under raw/ (e.g. 'strong*')")
+    ap.add_argument("--both-seats", action="store_true", help="keep both seats (strong-data: loser also >=1500)")
     args = ap.parse_args()
 
     files = sorted(glob.glob(os.path.join(RAW, args.src, "*.json")))
@@ -106,7 +107,7 @@ def main():
 
     os.makedirs(OUT, exist_ok=True)
     for name, fl in (("train", train_f), ("val", val_f)):
-        jobs = [(f, args.min_rating, args.min_step) for f in fl]
+        jobs = [(f, args.min_rating, args.min_step, args.both_seats) for f in fl]
         parts = []
         with Pool(args.workers, initializer=_init, initargs=(ratings,)) as pool:
             for i, r in enumerate(pool.imap_unordered(_worker, jobs, chunksize=4)):

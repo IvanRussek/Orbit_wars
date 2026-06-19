@@ -32,8 +32,9 @@ def load_split(tag, name, min_rating, max_step=0):
         keep &= (d["step"].astype(np.int32) <= max_step)
     idx = np.where(keep)[0]
     t = lambda a, dt: torch.tensor(d[a][idx].astype(dt))  # noqa: E731
+    # tokens kept float16 (cast to float per-batch on GPU) — float32 here OOMs on 9M rows
     return TensorDataset(
-        t("tokens", np.float32), t("pmask", np.bool_), t("smask", np.bool_),
+        t("tokens", np.float16), t("pmask", np.bool_), t("smask", np.bool_),
         t("gvec", np.float32), t("tgt", np.int64), t("frac", np.float32),
     ), len(idx)
 
@@ -46,7 +47,9 @@ def evaluate(model, loader, dev, launch_w):
         for tokens, pmask, smask, gvec, tgt, frac in loader:
             tokens, pmask, smask, gvec, tgt, frac = [x.to(dev) for x in
                                                      (tokens, pmask, smask, gvec, tgt, frac)]
-            logits, fpred = model(tokens, pmask, gvec)
+            tokens = tokens.float()
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                logits, fpred = model(tokens, pmask, gvec)
             t_loss, f_loss = policy_loss(logits, fpred, tgt, frac, smask, launch_w)
             a = accuracy(logits, tgt, smask)
             for k in agg:
@@ -71,7 +74,7 @@ def main():
     ap.add_argument("--ff", type=int, default=256)
     ap.add_argument("--dropout", type=float, default=0.1)
     ap.add_argument("--epochs", type=int, default=12)
-    ap.add_argument("--bs", type=int, default=512)
+    ap.add_argument("--bs", type=int, default=1536)
     ap.add_argument("--lr", type=float, default=3e-4)
     ap.add_argument("--wd", type=float, default=1e-4)
     ap.add_argument("--frac-w", type=float, default=0.3)
@@ -101,9 +104,11 @@ def main():
         for tokens, pmask, smask, gvec, tgt, frac in trl:
             tokens, pmask, smask, gvec, tgt, frac = [x.to(dev, non_blocking=True) for x in
                                                      (tokens, pmask, smask, gvec, tgt, frac)]
-            logits, fpred = model(tokens, pmask, gvec)
-            t_loss, f_loss = policy_loss(logits, fpred, tgt, frac, smask, args.launch_w)
-            loss = t_loss + args.frac_w * f_loss
+            tokens = tokens.float()
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                logits, fpred = model(tokens, pmask, gvec)
+                t_loss, f_loss = policy_loss(logits, fpred, tgt, frac, smask, args.launch_w)
+                loss = t_loss + args.frac_w * f_loss
             opt.zero_grad(); loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step(); sched.step(); run += loss.item()
