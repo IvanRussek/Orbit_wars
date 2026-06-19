@@ -119,13 +119,15 @@ def make_net_relpos(torch, nn, d_model=64, nhead=4, layers=2, pf=PF, gf=GF,
                                              batch_first=True, dropout=dropout)
             self.enc = nn.TransformerEncoder(enc, layers)
             self.wq = nn.Linear(d_model, d_model); self.wk = nn.Linear(d_model, d_model)
-            self.rel = nn.Sequential(nn.Linear(RF, d_model), nn.ReLU(),
-                                     nn.Linear(d_model, nhead))    # R -> per-head pair bias
-            nn.init.zeros_(self.rel[-1].weight); nn.init.zeros_(self.rel[-1].bias)  # relbias=0 at init: net == warm-start, rel learns additively (random init corrupts the pretrained pointer; a strict=False frozen teacher's random rel-head makes KL anchor to garbage -> collapse)
+            # single-head additive pair bias: content pointer MUST equal az_train3's
+            # einsum("bid,bjd->bij")*d_model^-0.5 so the BC wq/wk warm-start loads with identical math
+            # (a multi-head split scrambles the pretrained single-head weights -> NOOP collapse).
+            self.rel = nn.Sequential(nn.Linear(RF, d_model), nn.ReLU(), nn.Linear(d_model, 1))
+            nn.init.zeros_(self.rel[-1].weight); nn.init.zeros_(self.rel[-1].bias)  # relbias=0 at init -> net == warm-start, rel learns additively
             self.noop = nn.Sequential(nn.Linear(d_model, d_model), nn.ReLU(), nn.Linear(d_model, 1))
             self.size = nn.Sequential(nn.Linear(d_model, d_model), nn.ReLU(), nn.Linear(d_model, 1))
             self.val = nn.Sequential(nn.Linear(d_model, d_model), nn.ReLU(), nn.Linear(d_model, 1))
-            self.scale = dh ** -0.5
+            self.scale = d_model ** -0.5
 
         def forward(self, P, M, G, R):
             B, N, _ = P.shape
@@ -133,11 +135,10 @@ def make_net_relpos(torch, nn, d_model=64, nhead=4, layers=2, pf=PF, gf=GF,
             h = self.embed(x)
             pad = (M == 0)
             h = self.enc(h, src_key_padding_mask=pad)                       # [B,N,D]
-            q = self.wq(h).view(B, N, nhead, dh).permute(0, 2, 1, 3)        # [B,H,N,dh]
-            k = self.wk(h).view(B, N, nhead, dh).permute(0, 2, 1, 3)
-            content = torch.einsum("bhid,bhjd->bhij", q, k) * self.scale    # [B,H,N,N]
-            relbias = self.rel(R).permute(0, 3, 1, 2)                       # [B,H,N,N]
-            tgt = (content + relbias).mean(1)                              # [B,N,N] combine heads
+            q = self.wq(h); k = self.wk(h)
+            content = torch.einsum("bid,bjd->bij", q, k) * self.scale       # [B,N,N] (matches az_train3)
+            relbias = self.rel(R).squeeze(-1)                              # [B,N,N] additive feasibility bias
+            tgt = content + relbias
             eye = torch.eye(N, device=P.device, dtype=torch.bool).unsqueeze(0)
             badj = pad.unsqueeze(1) | eye
             tgt = tgt.masked_fill(badj, -1e9)

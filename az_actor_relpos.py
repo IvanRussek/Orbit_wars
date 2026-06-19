@@ -27,7 +27,7 @@ def load(model_pt):
         pass
     d = torch.load(model_pt, map_location="cpu", weights_only=False)
     net = RP.make_net_relpos(torch, nn, **(d.get("cfg") or {}), pf=AZ.PF, gf=AZ.GF)
-    net.load_state_dict(d["state"]); net.eval()
+    net.load_state_dict(d["state"], strict=False); net.eval()
     _NET = net
     return net
 
