@@ -41,8 +41,18 @@ def _load_producer():
     import importlib.util
     opp = os.environ.get("OPP", "safar1")
     pp = os.path.join(ROOT, "opponents", opp + ".py")
+    subdir = None
     if not os.path.exists(pp):
-        return None
+        # multi-file submission bot (e.g. hsearch_v1 = strong search teacher):
+        # load submissions/<opp>/main.py with its dir on sys.path so sibling deps
+        # (_cruxsim, _cruxorb, producer_core, value_mlp_v3.json) resolve.
+        cand = os.path.join(ROOT, "submissions", opp, "main.py")
+        if os.path.exists(cand):
+            pp, subdir = cand, os.path.dirname(cand)
+        else:
+            return None
+    if subdir and subdir not in sys.path:
+        sys.path.insert(0, subdir)
     modname = "opp_" + opp.replace("-", "_").replace(".", "_")
     spec = importlib.util.spec_from_file_location(modname, pp)
     mod = importlib.util.module_from_spec(spec)
@@ -169,9 +179,13 @@ def _gen_episode(seed):
         R = 1.0
     else:
         m = _margin(state, 0); R = 1.0 if m > 0 else (0.0 if m == 0 else -1.0)
+    # TURN_PEN: small per-turn cost -> incentivize winning FAST instead of dragging the
+    # game to pump score margin (the sqrt-margin shaping over-rewards infinite score growth).
+    # Keep it << 2/EP_LEN so a fast win still beats a slow loss (else the net learns to die early).
+    turn_pen = float(os.environ.get("TURN_PEN", "0"))
     T = len(rec); traj = []
     for i, (tok, pm, gv, Y, lp, phi, val) in enumerate(rec):
-        r_step = shape_c * (gamma * rec[i + 1][5] - phi) if i < T - 1 else R
+        r_step = (shape_c * (gamma * rec[i + 1][5] - phi) - turn_pen) if i < T - 1 else R
         traj.append((tok, pm, gv, Y, lp, np.float32(r_step), np.float32(val)))
     return ([traj] if traj else [], float(R))
 

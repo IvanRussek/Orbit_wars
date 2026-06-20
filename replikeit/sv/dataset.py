@@ -34,23 +34,29 @@ def _worker(args):
     path, min_rating, min_step = args
     out = {k: [] for k in ("tokens", "pmask", "smask", "gvec", "tgt", "frac",
                            "won", "rating", "pc", "step")}
-    for s in iter_replay(path, ratings=_RATINGS, winners_only=True,
-                         min_rating=min_rating, min_step=min_step):
-        ft = featurize(s.obs, s.seat, s.pc)
-        if not ft["smask"].any():
-            continue
-        tgt, frac, st = make_labels(s.obs, s.action, s.seat,
-                                    ft["pid"], ft["smask"], ft["tmask"])
-        out["tokens"].append(ft["tokens"].astype(np.float16))
-        out["pmask"].append(ft["pmask"])
-        out["smask"].append(ft["smask"])
-        out["gvec"].append(ft["gvec"].astype(np.float16))
-        out["tgt"].append(tgt.astype(np.int16))
-        out["frac"].append(frac.astype(np.float16))
-        out["won"].append(np.int8(s.won))
-        out["rating"].append(np.float16(s.rating if s.rating == s.rating else 0.0))
-        out["pc"].append(np.int8(s.pc))
-        out["step"].append(np.int16(min(s.step, 32760)))
+    try:
+        for s in iter_replay(path, ratings=_RATINGS, winners_only=True,
+                             min_rating=min_rating, min_step=min_step):
+            try:
+                ft = featurize(s.obs, s.seat, s.pc)
+                if not ft["smask"].any():
+                    continue
+                tgt, frac, st = make_labels(s.obs, s.action, s.seat,
+                                            ft["pid"], ft["smask"], ft["tmask"])
+                out["tokens"].append(ft["tokens"].astype(np.float16))
+                out["pmask"].append(ft["pmask"])
+                out["smask"].append(ft["smask"])
+                out["gvec"].append(ft["gvec"].astype(np.float16))
+                out["tgt"].append(tgt.astype(np.int16))
+                out["frac"].append(frac.astype(np.float16))
+                out["won"].append(np.int8(s.won))
+                out["rating"].append(np.float16(s.rating if s.rating == s.rating else 0.0))
+                out["pc"].append(np.int8(s.pc))
+                out["step"].append(np.int16(min(s.step, 32760)))
+            except Exception:
+                continue   # malformed sample -> skip
+    except Exception:
+        pass               # generator crashed on a malformed episode/file -> keep what we have
     if not out["tokens"]:
         return None
     return {

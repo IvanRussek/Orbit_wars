@@ -1,0 +1,4 @@
+numpy
+torch
+kaggle_environments
+scipy

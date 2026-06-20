@@ -105,7 +105,7 @@ def main():
     cfg = dict(d_model=args.d_model, layers=args.layers, heads=args.heads,
                ff=args.ff, dropout=args.dropout, pair_bias=args.pair_bias)
     for ep in range(args.epochs):
-        model.train(); t0 = time.time(); run = 0.0
+        model.train(); t0 = time.time(); run = 0.0; runt = 0.0
         for tokens, pmask, smask, gvec, tgt, frac in trl:
             tokens, pmask, smask, gvec, tgt, frac = [x.to(dev, non_blocking=True) for x in
                                                      (tokens, pmask, smask, gvec, tgt, frac)]
@@ -118,6 +118,7 @@ def main():
             scaler.unscale_(opt)
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             scaler.step(opt); scaler.update(); sched.step(); run += loss.item()
+            runt += float(t_loss.detach())
         m = evaluate(model, val, dev, args.launch_w)
         flag = ""
         if m["acc_launch"] > best:
@@ -125,10 +126,11 @@ def main():
             torch.save({"state": model.state_dict(), "cfg": cfg, "args": vars(args),
                         "val": m}, os.path.join(MODELS, f"{args.out}.pt"))
             flag = " *"
-        print(f"ep{ep:02d} {time.time()-t0:4.1f}s loss={run/len(trl):.3f} "
+        gap = m['tgt_loss'] - runt/len(trl)
+        print(f"ep{ep:02d} {time.time()-t0:4.1f}s trL={run/len(trl):.3f} "
+              f"trTGT={runt/len(trl):.3f} valTGT={m['tgt_loss']:.3f} GAP={gap:+.3f} | "
               f"val: acc={m['acc']:.3f} launch={m['acc_launch']:.3f} "
-              f"noop={m['acc_noop']:.3f} fire={m['fire_recall']:.3f} "
-              f"floss={m['frac_loss']:.3f}{flag}")
+              f"noop={m['acc_noop']:.3f} fire={m['fire_recall']:.3f}{flag}")
     print(f"[train] best acc_launch={best:.4f} -> {MODELS}/{args.out}.pt")
 
 

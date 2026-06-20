@@ -1,0 +1,4 @@
+*.tar.gz
+*.pt
+*.npz
+__pycache__/

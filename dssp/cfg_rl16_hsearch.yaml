@@ -1,0 +1,18 @@
+name: orbit-rl16-hsearch
+desc: RL16 hsearch base=bc_b4_d384_nopb.pt opp=hsearch_v1 lp=0.4 kl=0.3 shape=0.3 tpen=0.0 ep150 it40 CPU c1.8
+cmd: python run_ds_sp.py --base bc_b4_d384_nopb.pt --iters 40 --games 16 --jobs 8 --league_p 0.4 --kl_c 0.3 --ent_c 0 --lr 5e-5 --ep_len 150 --scale 20 --shape 0.3 --turn_pen 0.0 --opp hsearch_v1 --output ${OUTPUT}
+env:
+  python:
+    type: manual
+    version: '3.11'
+    requirements-file: requirements.txt
+    local-paths:
+    - run_ds_sp.py
+inputs:
+- bundle_rl.tar.gz
+outputs:
+- result.json: OUTPUT
+- final_net.pt: NETOUT
+cloud-instance-type: c1.8
+flags:
+- attach-project-disk
