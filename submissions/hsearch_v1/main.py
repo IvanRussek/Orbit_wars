@@ -50,6 +50,17 @@ STRIKE_KEYS = ["strike1", "strike2", "strike3", "estream"]   # Jake concentratio
 NKEYS = 3                # full-depth REORDER candidates per turn
 POL_M = 8                # strong-policy SAMPLES per turn (sparse-strike sets crux can't express)
 STREAM_RESERVE = 0.15    # estream keeps this frac of garrison on source (less suicidal than full strike)
+# --- EXTRA strike candidates for the UNBOUNDED TEACHER role (default OFF = the shipped floor
+# stays byte-identical). Set HS_EXTRA_STRIKES=1 when running hsearch as the anchored-SP RL
+# teacher so the search proposes richer concentration plans the producer/base never generates:
+#   synccap    = minimum-winning consolidation onto the richest-production enemy (cheapest
+#                WINNING force = enemy_at_arrival+1, fanned from the nearest sources)
+#   leaderbash = full concentration onto the LARGEST enemy garrison (anti-snowball / leader-suppress)
+#   cometgrab  = capture a comet planet reachable BEFORE it expires (comet-life aware)
+# Stronger/odder candidates -> stronger distilled labels; the value-led rollout + CRUX_MARGIN
+# guard still decide whether any candidate is actually committed, so this cannot regress play.
+EXTRA_STRIKES = os.environ.get("HS_EXTRA_STRIKES", "0") == "1"
+EXTRA_KEYS = ["synccap", "leaderbash", "cometgrab"]
 # --- BULLETPROOF TIMING (Kaggle enforces actTimeout=1s + 60s overage pool) ---
 OVERAGE_FLOOR = 12.0    # was 30 -- keep >=12s reserve; spend the rest as a forward base (never exhaust)
 PER_TURN_CAP = 3.5      # HARD wall-clock cap per crux turn (deadline checked every rollout tick)
@@ -168,6 +179,49 @@ def _candidates(planets, me, mode):
     return nonown
 
 
+def _comet_life(state):
+    """{planet_id: remaining ticks on its comet path}. Mirrors _cruxsim expiry
+    (idx >= len(path) -> expired)."""
+    out = {}
+    for g in state.get("comets", []) or []:
+        idx = g.get("path_index", 0)
+        paths = g.get("paths", [])
+        for i, pid in enumerate(g.get("planet_ids", [])):
+            if i < len(paths):
+                out[pid] = max(0, len(paths[i]) - idx)
+    return out
+
+
+def _minwin(planets, me, av, tgt, srcs, full=False, reserve=0.0):
+    """Concentrate force from `srcs` onto `tgt`: minimum-winning (ships_needed at the nearest
+    source's ETA, filled across sources) or full-drain. Every launch is re-aimed and validated
+    by first_collision (via _reaim) so it actually lands on tgt."""
+    out = []
+    need = None
+    for src in srcs:
+        if src[0] == tgt[0] or src[5] <= 1:
+            continue
+        si = OB.solve_intercept(src[2], src[3], tgt, src[5], av)
+        if si is None:
+            continue
+        if full:
+            ships = int(src[5] * (1.0 - reserve))
+        else:
+            if need is None:
+                need = OB.ships_needed(tgt, si[1], me)
+            ships = min(int(src[5]) - 1, need)
+        if ships <= 0:
+            continue
+        na = _reaim(src, ships, tgt, av, planets)
+        if na is not None:
+            out.append([src[0], na, ships])
+            if not full and need is not None:
+                need -= ships
+                if need <= 0:
+                    break
+    return out
+
+
 def _make_plan(key, base_moves, state):
     planets = state["planets"]; av = state["angular_velocity"]; me = state.get("_me", 0)
     pmap = {p[0]: p for p in planets}
@@ -208,6 +262,45 @@ def _make_plan(key, base_moves, state):
             na = _reaim(src, ships, tgt, av, planets)
             if na is not None:
                 out.append([src[0], na, ships])
+        return out if out else [list(m) for m in base_moves]
+    if key == "synccap":          # minimum-winning consolidation on richest-prod enemy
+        enemy = [p for p in planets if p[1] >= 0 and p[1] != me]
+        mine = [p for p in planets if p[1] == me and p[5] > 1]
+        if not enemy or not mine:
+            return [list(m) for m in base_moves]
+        tgt = sorted(enemy, key=lambda p: -p[6])[0]
+        srcs = sorted(mine, key=lambda p: math.hypot(p[2] - tgt[2], p[3] - tgt[3]))
+        out = _minwin(planets, me, av, tgt, srcs, full=False)
+        return out if out else [list(m) for m in base_moves]
+    if key == "leaderbash":       # full concentration on the LARGEST enemy garrison (leader)
+        enemy = [p for p in planets if p[1] >= 0 and p[1] != me]
+        mine = [p for p in planets if p[1] == me and p[5] > 1]
+        if not enemy or not mine:
+            return [list(m) for m in base_moves]
+        tgt = sorted(enemy, key=lambda p: -p[5])[0]
+        srcs = sorted(mine, key=lambda p: -p[5])[:3]
+        out = _minwin(planets, me, av, tgt, srcs, full=True)
+        return out if out else [list(m) for m in base_moves]
+    if key == "cometgrab":        # capture a comet planet reachable BEFORE it expires
+        cids = set(state.get("comet_planet_ids", []) or [])
+        mine = [p for p in planets if p[1] == me and p[5] > 1]
+        cand_c = [p for p in planets if p[0] in cids and p[1] != me]
+        if not cids or not mine or not cand_c:
+            return [list(m) for m in base_moves]
+        life = _comet_life(state)
+        best = None
+        for t in cand_c:
+            src = min(mine, key=lambda p: math.hypot(p[2] - t[2], p[3] - t[3]))
+            si = OB.solve_intercept(src[2], src[3], t, src[5], av)
+            if si is None:
+                continue
+            if si[1] < life.get(t[0], 1e9) and (best is None or si[1] < best[1]):
+                best = (t, si[1])
+        if best is None:
+            return [list(m) for m in base_moves]
+        tgt = best[0]
+        srcs = sorted(mine, key=lambda p: math.hypot(p[2] - tgt[2], p[3] - tgt[3]))
+        out = _minwin(planets, me, av, tgt, srcs, full=False)
         return out if out else [list(m) for m in base_moves]
     cand = _candidates(planets, me, key)
     if not cand:
@@ -344,6 +437,12 @@ def agent(obs):
                 cand_plans.append((key, _make_plan(key, base_moves, state)))
             except Exception:
                 pass
+        if EXTRA_STRIKES:                  # TEACHER mode: richer min-win / leader-bash / comet-grab candidates
+            for key in EXTRA_KEYS:
+                try:
+                    cand_plans.append((key, _make_plan(key, base_moves, state)))
+                except Exception:
+                    pass
         for key in KEYS[1:NKEYS]:          # reorders (skip "base")
             cand_plans.append((key, _make_plan(key, base_moves, state)))
         if _POL is not None:
