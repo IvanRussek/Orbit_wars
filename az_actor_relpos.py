@@ -69,6 +69,10 @@ def act(obs, me=None, sample=False, rng=None, temp=1.0):
     return moves
 
 
+def agent(obs):
+    return act(obs)
+
+
 def _init():
     for v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
         os.environ[v] = "1"
@@ -83,7 +87,7 @@ def _game(args):
         load(model)
         spec = importlib.util.spec_from_file_location("prod", os.path.join(HERE, "submissions", "producer_v2s", "main.py"))
         prod = importlib.util.module_from_spec(spec); sys.modules["prod"] = prod; spec.loader.exec_module(prod)
-        specs = [act, prod.agent] if az_seat == 0 else [prod.agent, act]
+        specs = [agent, prod.agent] if az_seat == 0 else [prod.agent, agent]
         env = make("orbit_wars", configuration={"seed": seed}, debug=False); env.run(specs)
         rew = [s.get("reward") for s in env.steps[-1]]
     valid = [r for r in rew if r is not None]

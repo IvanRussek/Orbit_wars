@@ -117,7 +117,7 @@ def make_net_relpos(torch, nn, d_model=64, nhead=4, layers=2, pf=PF, gf=GF,
             self.embed = nn.Linear(pf + gf, d_model)
             enc = nn.TransformerEncoderLayer(d_model, nhead, dim_feedforward=ff_mult * d_model,
                                              batch_first=True, dropout=dropout)
-            self.enc = nn.TransformerEncoder(enc, layers)
+            self.enc = nn.TransformerEncoder(enc, layers, enable_nested_tensor=False)
             self.wq = nn.Linear(d_model, d_model); self.wk = nn.Linear(d_model, d_model)
             # single-head additive pair bias: content pointer MUST equal az_train3's
             # einsum("bid,bjd->bij")*d_model^-0.5 so the BC wq/wk warm-start loads with identical math

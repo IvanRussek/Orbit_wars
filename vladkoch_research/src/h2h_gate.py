@@ -32,9 +32,9 @@ def _game(args):
         AR.load(net_pt)
         opp = _opp_agent(opp_name)
         if nag == 2:
-            specs = [AR.act, opp] if net_seat == 0 else [opp, AR.act]
+            specs = [AR.agent, opp] if net_seat == 0 else [opp, AR.agent]
         else:
-            specs = [opp] * nag; specs[net_seat] = AR.act
+            specs = [opp] * nag; specs[net_seat] = AR.agent
         env = make("orbit_wars", configuration={"seed": seed}, debug=False); env.run(specs)
         rew = [s.get("reward") for s in env.steps[-1]]
     valid = [r for r in rew if r is not None]
