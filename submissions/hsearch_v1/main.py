@@ -294,7 +294,10 @@ def _make_plan(key, base_moves, state):
             si = OB.solve_intercept(src[2], src[3], t, src[5], av)
             if si is None:
                 continue
-            if si[1] < life.get(t[0], 1e9) and (best is None or si[1] < best[1]):
+            # #1047 "black hole": a fleet ARRIVING the turn a comet expires is DELETED (zero
+            # damage, garrison untouched). Require arriving >=1 turn early (off-by-one + the
+            # comet/planet step-default desync) -> never propose a self-destructive grab.
+            if si[1] + 1.0 < life.get(t[0], 1e9) and (best is None or si[1] < best[1]):
                 best = (t, si[1])
         if best is None:
             return [list(m) for m in base_moves]
