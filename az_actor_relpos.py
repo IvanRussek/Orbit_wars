@@ -44,7 +44,7 @@ def act(obs, me=None, sample=False, rng=None, temp=1.0):
     P, M = AZ._planet_feats(planets, fleets, me, av)
     G = AZ._glob_feats(planets, fleets, me, int(obs.get("step", 0)))
     R = RP.compute_R(planets, av, me, max_p=AZ.MAX_P,
-                     comet_ids=obs.get("comet_planet_ids", []), comets=obs.get("comets", []))
+                     comet_ids=obs.get("comet_planet_ids", []), comets=obs.get("comets", []), fleets=fleets)
     Pt = torch.tensor(P).unsqueeze(0); Mt = torch.tensor(M).unsqueeze(0)
     Gt = torch.tensor(G).unsqueeze(0); Rt = torch.tensor(R).unsqueeze(0)
     logits, size, _ = _NET(Pt, Mt, Gt, Rt)

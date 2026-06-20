@@ -63,7 +63,7 @@ def _fwd(net, state, me, step, av):
     planets, fleets = state["planets"], state["fleets"]
     P, M = AZ._planet_feats(planets, fleets, me, av); G = AZ._glob_feats(planets, fleets, me, step)
     R = RP.compute_R(planets, av, me, max_p=AZ.MAX_P, comet_ids=state.get("comet_planet_ids", []),
-                     comets=state.get("comets", []))
+                     comets=state.get("comets", []), fleets=fleets)
     logits, size, value = net(torch.tensor(P).unsqueeze(0), torch.tensor(M).unsqueeze(0),
                               torch.tensor(G).unsqueeze(0), torch.tensor(R).unsqueeze(0))
     return logits[0].numpy(), size[0].numpy(), float(value[0]), P, M, G, R

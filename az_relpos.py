@@ -22,9 +22,9 @@ try:
 except Exception:
     MAX_P, PF, GF = 32, 10, 8
 
-from orbital import solve_intercept
+from orbital import solve_intercept, ships_needed, first_collision
 
-RF = 11         # relative-pair feature dim (8 geometry/feasibility + 3 comet)
+RF = 17         # 8 geometry/feasibility + 3 comet + 4 RESOLVED edge + 2 node (holdability)
 CENTER = 50.0
 
 
@@ -45,25 +45,68 @@ def _comet_life(comet_ids, comets):
     return life
 
 
-def compute_R(planets, av, me, max_p=MAX_P, comet_ids=None, comets=None):
-    """Pairwise relative geometry, FEASIBILITY-AWARE + COMET-AWARE. [max_p,max_p,RF] f32.
+def _node_hold(planets, fleets, me, av, ms=6.0):
+    """{planet_id: (holds, urgency)} from incoming fleets. holds = sign-resolved garrison
+    after the soonest enemy wave (+ survives / - falls); urgency = exp(-soonest_enemy_eta/12).
+    Mirrors feat_smart.node_threats (validated), trimmed to the two load-bearing signals."""
+    inc_my, inc_en, en_eta = {}, {}, {}
+    for f in (fleets or []):
+        if len(f) < 7 or int(f[0]) < 0:
+            continue
+        owner, fx, fy, ang, fsh = int(f[1]), float(f[2]), float(f[3]), float(f[4]), float(f[6])
+        if fsh < 1:
+            continue
+        pseudo = [-1, owner, fx, fy, 0.0, fsh, 0]
+        try:
+            kind, hid, tick = first_collision(pseudo, ang, fsh, planets, av, ms, max_t=200)
+        except Exception:
+            continue
+        if kind != "planet":
+            continue
+        if owner == me:
+            inc_my[hid] = inc_my.get(hid, 0.0) + fsh
+        else:
+            inc_en[hid] = inc_en.get(hid, 0.0) + fsh
+            en_eta[hid] = min(en_eta.get(hid, 1e9), tick)
+    out = {}
+    pmap = {int(p[0]): p for p in planets if len(p) >= 7 and int(p[0]) >= 0}
+    for pid in (set(inc_en) | set(inc_my)):
+        p = pmap.get(pid)
+        en = inc_en.get(pid, 0.0); my = inc_my.get(pid, 0.0); eta = en_eta.get(pid, 1e9)
+        holds = 0.0
+        if p is not None and en > 0 and eta < 1e8:
+            owner, ships, prod = int(p[1]), float(p[5]), float(p[6])
+            grow = prod * eta if owner == me else 0.0
+            holds = math.tanh((ships + grow + my - en) / 30.0)
+        urg = math.exp(-eta / 12.0) if eta < 1e8 else 0.0
+        out[pid] = (holds, urg)
+    return out
 
-    R[i,j] for source planet i -> target planet j:
-      [ log1p(d)/4, sin/cos bear, sin/cos dphi,   # geometry (relative, orbit-phase)
-        reach,                                     # solve_intercept sun-safe (the unlock)
-        tanh((src_ships - tgt_ships)/20),          # net-ships-to-take proxy
-        1.0,                                       # base-offset indicator
-        is_comet(j),                               # COMET: target is a comet
-        tanh(remaining_life(j)/50),                # COMET: turns before it leaves (value gate)
-        capturable_before_expiry(j) ]              # COMET: can reach it AND hold it (not a trap)
-    The learned net is NOT no-seams-bound (unlike the producer, which break-evens on comets),
-    so these let it decide WHEN a comet is a real free-economy capture vs a departing trap.
+
+def compute_R(planets, av, me, max_p=MAX_P, comet_ids=None, comets=None, fleets=None):
+    """Pairwise relative geometry, FEASIBILITY-AWARE + COMET-AWARE + RESOLVED-TACTICAL.
+    [max_p,max_p,RF] f32. R[i,j] for source planet i -> target planet j:
+      [ log1p(d)/4, sin/cos bear, sin/cos dphi,   # 0-4 geometry (relative, orbit-phase)
+        reach,                                     # 5  solve_intercept sun-safe (the unlock)
+        tanh((src_ships - tgt_ships)/20),          # 6  crude net-ships proxy
+        1.0,                                       # 7  base-offset indicator
+        is_comet(j), tanh(rem_life/50), capturable_before_expiry,   # 8-10 COMET
+        eta_norm, need_norm, surplus, can_take,    # 11-14 RESOLVED EDGE (feat_smart): instead of a
+                                                   #   binary reach, carry HOW SOON / HOW MANY ships the
+                                                   #   garrison-at-arrival demands / can THIS source afford it
+        holds(j), urgency(j) ]                     # 15-16 NODE (needs `fleets`): does target j survive its
+                                                   #   soonest incoming wave, and how imminent is it
+    The resolved-edge upgrade is the documented lever: relpos threw away solve_intercept's ETA and
+    only set reach=1.0; ships_needed(tgt,eta,me) is the producer's own capture predicate. Per the
+    reports the FEATURE VALUES (not the pair-bias head, which benchmarked dead) are what lift, so we
+    enrich the values. node holds/urgency need incoming fleets -> pass `fleets` (back-compat: omit -> 0).
     Pads to max_p.
     """
     P = planets[:max_p]
     n = len(P)
     R = np.zeros((max_p, max_p, RF), dtype=np.float32)
     life = _comet_life(comet_ids, comets)
+    hold = _node_hold(planets, fleets, me, av) if fleets else {}
     for i in range(n):
         si = P[i]
         sx, sy, s_ships = si[2], si[3], si[5]
@@ -78,10 +121,12 @@ def compute_R(planets, av, me, max_p=MAX_P, comet_ids=None, comets=None):
             bear = math.atan2(dy, dx)
             dphi = math.atan2(ty - CENTER, tx - CENTER) - phi_i
             reach = 0.0
+            eta = None
             try:
                 sol = solve_intercept(sx, sy, tj, max(s_ships, 2.0), av)
                 if sol is not None:
                     reach = 1.0
+                    eta = float(sol[1])
             except Exception:
                 pass
             R[i, j, 0] = math.log1p(d) / 4.0
@@ -95,8 +140,20 @@ def compute_R(planets, av, me, max_p=MAX_P, comet_ids=None, comets=None):
             if rem is not None:
                 R[i, j, 8] = 1.0
                 R[i, j, 9] = math.tanh(rem / 50.0)
-                # rough reachable-before-expiry: travel time (d / ~mid-fleet-speed) < remaining life
-                R[i, j, 10] = 1.0 if (reach > 0.0 and (d / 3.0) < rem) else 0.0
+            # --- RESOLVED EDGE: arrival time + garrison-at-arrival + affordability ---
+            if eta is not None:
+                need = ships_needed(tj, eta, me)
+                R[i, j, 11] = min(eta / 50.0, 2.0)
+                R[i, j, 12] = min(need / 50.0, 4.0)
+                R[i, j, 13] = math.tanh((s_ships - need) / 20.0)
+                R[i, j, 14] = 1.0 if s_ships > need else 0.0
+                if rem is not None:                          # exact capturable-before-expiry (uses real eta)
+                    R[i, j, 10] = 1.0 if eta < rem else 0.0
+            # --- NODE holdability of the target (broadcast over sources) ---
+            hj = hold.get(int(tj[0]))
+            if hj is not None:
+                R[i, j, 15] = hj[0]
+                R[i, j, 16] = hj[1]
     return R
 
 
