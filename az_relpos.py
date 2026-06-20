@@ -147,8 +147,9 @@ def compute_R(planets, av, me, max_p=MAX_P, comet_ids=None, comets=None, fleets=
                 R[i, j, 12] = min(need / 50.0, 4.0)
                 R[i, j, 13] = math.tanh((s_ships - need) / 20.0)
                 R[i, j, 14] = 1.0 if s_ships > need else 0.0
-                if rem is not None:                          # exact capturable-before-expiry (uses real eta)
-                    R[i, j, 10] = 1.0 if eta < rem else 0.0
+                if rem is not None:                          # capturable-before-expiry (real eta, +1 margin)
+                    # #1047 black-hole: arriving the expiry turn deletes the fleet -> require >=1 turn early
+                    R[i, j, 10] = 1.0 if eta + 1.0 < rem else 0.0
             # --- NODE holdability of the target (broadcast over sources) ---
             hj = hold.get(int(tj[0]))
             if hj is not None:
