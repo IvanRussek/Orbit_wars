@@ -15,11 +15,12 @@ sys.path.insert(0, HERE); sys.path.insert(0, ROOT)
 
 # name -> (kind, path).  kind: net | search | sub
 PLAYERS = {
-    "rl_it81":  ("net",    os.path.join(ROOT, os.environ.get("RL_IT81", "models/rl_v2_it81.pt"))),
+    "rl_it81":  ("net",    os.path.join(ROOT, os.environ.get("RL_IT81", "models_local/rl_peak/rl_v2_it81.pt"))),
     "pcrux4p":  ("sub",    os.path.join(ROOT, "submissions/pcrux_4pagg/main.py")),
-    "rlres":    ("sub",    os.path.join(ROOT, "submissions/rlres_v1/main.py")),
-    "crux":     ("sub",    os.path.join(ROOT, "submissions/crux_v1/main.py")),
+    "pcrux_v1": ("sub",    os.path.join(ROOT, "submissions/pcrux_v1/main.py")),
     "producer": ("sub",    os.path.join(ROOT, "submissions/producer_v2s/main.py")),
+    "rlres":    ("sub",    os.path.join(ROOT, "submissions/rlres_v1/main.py")),
+    "hsearch":  ("sub",    os.path.join(ROOT, "submissions/hsearch_v1/main.py")),
 }
 
 

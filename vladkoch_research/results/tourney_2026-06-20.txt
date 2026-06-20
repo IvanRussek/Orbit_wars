@@ -1,0 +1,20 @@
+=== DONE ===
+=== 2P ROUND-ROBIN  n=10/ordered-pair  [1094s] ===
+          rl_it81  pcrux4p pcrux_v1 producer    rlres  hsearch
+rl_it81         -     0.00     0.00     0.00     0.00     0.00
+pcrux4p      1.00        -     0.40     0.40     0.50     0.60
+pcrux_v1     1.00     0.50        -     0.40     0.50     0.60
+producer     1.00     0.50     0.50        -     0.50     0.60
+rlres        1.00     0.50     0.50     0.80        -     0.70
+hsearch      1.00     0.60     0.70     0.10     0.50        -
+
+=== RANKING (avg WR vs field) ===
+  rlres      0.700
+  producer   0.620
+  pcrux_v1   0.600
+  pcrux4p    0.580
+  hsearch    0.580
+  rl_it81    0.000
+
+=== RPS check (A>B>C>A intransitivity) ===
+  none (transitive)

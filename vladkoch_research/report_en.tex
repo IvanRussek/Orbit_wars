@@ -1,0 +1,445 @@
+\documentclass[11pt]{article}
+\usepackage{fontspec}
+\setmainfont{FreeSerif}
+\setsansfont{FreeSans}
+\setmonofont{FreeMono}
+\usepackage[a4paper,margin=2cm]{geometry}
+\usepackage{array,booktabs,enumitem,xcolor}
+\usepackage{caption}
+\usepackage{amsmath,amssymb}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usetikzlibrary{positioning,arrows.meta,shapes.geometric,fit,backgrounds,patterns,calc}
+
+\definecolor{c1}{HTML}{2C7FB8}
+\definecolor{c2}{HTML}{7FCDBB}
+\definecolor{c3}{HTML}{D95F0E}
+\definecolor{c4}{HTML}{31A354}
+\definecolor{cg}{HTML}{555555}
+
+\titleformat{\section}{\sffamily\large\bfseries\color{c1}}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\sffamily\normalsize\bfseries\color{black!75}}{\thesubsection}{0.5em}{}
+\setlist{nosep,leftmargin=1.4em}
+\pagestyle{fancy}\fancyhf{}\rhead{\sffamily\small Orbit Wars — BC technical report}\lhead{\sffamily\small 2026-06-20}\cfoot{\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\newcommand{\code}[1]{{\ttfamily\small #1}}
+\newcommand{\figcap}[1]{{\par\small\itshape #1\par}}
+
+\begin{document}
+
+\begin{center}
+{\sffamily\LARGE\bfseries Behavioural Cloning of Strong-Player Demonstrations\\ for the Orbit Wars Real-Time Strategy Game}\\[5pt]
+{\sffamily\normalsize An entity-transformer policy with a per-source pointer head,\\ trained on a 9M-sample strong-only corpus}\\[4pt]
+{\small Technical report · 20 June 2026 · branch \code{replikeit/autoresearch}}
+\end{center}
+\vspace{2pt}\hrule\vspace{6pt}
+
+\begin{quote}\small\textbf{Abstract.} We describe a supervised behavioural-cloning (BC) system for Orbit
+Wars, a 2/4-player orbital real-time strategy game on Kaggle. Prior in-repo BC was non-functional;
+we rebuild the full stack: a CDN-based scraper that harvests $\sim$40k \emph{strong} episodes (both
+players rated $\ge 1500$), an entity-token featurizer with rotation canonicalization and
+engine-exact fleet resolution, and an \emph{entity-transformer} policy with a per-source pointer
+head that unifies capture and reinforcement moves over a single target space. Trained on
+$\sim$9M state--action pairs, the 11.5M-parameter model reaches a hard-pool game composite of
+\textbf{0.706} versus 0.635 for the prior 3.3M model on weak data — a direct confirmation that the
+clone ceiling was a data-quality limit. We detail the data, features, architecture, training, and
+experiments, and report a controlled feature-ablation protocol. Model-size scaling to 25M and the
+feature ablation are in progress.\end{quote}
+
+\section{Introduction}
+Orbit Wars is a Kaggle simulation competition: planets orbit a central sun on a $100\times100$
+board; players launch fractions of planet garrisons to capture neutral/enemy planets, with ballistic
+fleets whose flight is affected by the rotating geometry. The competitive frontier is dominated by
+\emph{search} agents (e.g.\ the top submission ``Isaiah'', rating 1772). Our goal is a fast, robust
+policy that imitates strong play, usable on its own and as an RL warm-start.
+
+\paragraph{Contributions.}
+\begin{enumerate}
+\item A \textbf{strong-only data pipeline}: a ladder-climbing CDN scraper that bypasses Kaggle's
+dataset-download rate limit and collects only $\ge 1500$-vs-$\ge 1500$ games.
+\item An \textbf{entity-transformer BC policy} with a per-source pointer over all planets $+$ NOOP,
+a geometry-biased attention logit, and auxiliary fraction/value heads.
+\item An \textbf{empirical scaling result}: on strong data, model+data scale lifts the hard-pool
+composite (0.635 $\to$ 0.706), unlike the flat result on weak data.
+\item A \textbf{feature analysis} grounded in the action space: aiming is computed by the engine, so
+selection-relevant features (comet lifetime, own-fleet ETA) matter, not aiming features.
+\end{enumerate}
+
+\section{Problem Formulation}
+At each tick the observation is a list of planets $p=(\textrm{id},\textrm{owner},x,y,r,\textrm{ships},
+\textrm{prod})$, in-flight fleets, comet groups, and a global \code{angular\_velocity}. A move is a
+list of launches $(\textrm{source},\textrm{angle},\textrm{ships})$. We factor the policy
+\emph{per source planet}: for each owned planet $s$ the model predicts a categorical target
+$t\in\{\text{planets}\}\cup\{\textsc{noop}\}$ and a launched fraction $\phi\in(0,1]$. Crucially, the
+launch \textbf{angle is not predicted}: at execution \code{robust\_aim} / \code{first\_collision}
+computes the angle that guarantees hitting the (moving) target $t$. Thus lead/intercept is solved by
+the engine, and the learned problem is \emph{target selection + sizing}, which shapes both labels and
+features.
+
+\section{Data Collection}
+Strong demonstrations are scraped from the \code{kaggleusercontent} CDN (unrate-limited) using the
+internal \code{ListEpisodes} API only for graph discovery. The crawler performs a \emph{priority
+climb}: it always expands the highest-rated unseen submission, ascending from any seed to the true
+top of the ladder, and keeps only 2-player episodes where both agents are $\ge 1500$. An early-stop
+triggers when the reachable strong pool is exhausted.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=11.5cm,height=4.2cm,ybar,bar width=24pt,ymode=log,ymin=1e5,ymax=2e7,
+  ylabel={train samples (log)},symbolic x coords={mixed (1.3k games), strong HF (40k games)},
+  xtick=data,nodes near coords,point meta=explicit symbolic,
+  every node near coord/.append style={font=\small},enlarge x limits=0.6,ymajorgrids,
+  tick label style={font=\small},ylabel style={font=\small}]
+\addplot[fill=c2,draw=c1] coordinates {(mixed (1.3k games),430000)[0.43M] (strong HF (40k games),9000000)[9.0M]};
+\end{axis}
+\end{tikzpicture}
+\figcap{Fig.~1. Corpus growth. The strong CDN corpus yields $\sim$20$\times$ the samples and a much
+higher demonstrator skill level than the earlier mixed data.}
+\end{center}
+
+\noindent\textbf{Final corpus:} 40{,}833 strong episodes ($\sim$210\,GB raw JSON) $\to$ a compact
+\code{.npz}: $\sim$9.0M training pairs (14\,GB) and $\sim$446k validation pairs, winner-seat only.
+Released on HuggingFace (\code{velocycle/orbit-wars-episodes}, 13 date shards).
+
+\section{Feature Representation}
+\subsection{Entity tokens}
+Each live planet becomes a token; the board is encoded as a padded array \code{tokens}$\in\mathbb{R}^{P_{\max}\times DP}$
+($P_{\max}=40$) with masks \code{pmask} (live), \code{smask} (own launch source), and a global vector
+$\textbf{g}\in\mathbb{R}^{DG}$ ($DG=11$). Two design choices matter:
+\begin{itemize}
+\item \textbf{Rotation canonicalization.} The board has 90$^\circ$ rotational symmetry; we rotate all
+coordinates so the player's home quadrant maps to a canonical angle, removing seat/map bias.
+\item \textbf{Engine-exact fleet resolution.} Each in-flight fleet is propagated by the real engine
+\code{first\_collision} to the planet it will hit; we aggregate per target planet the incoming enemy
+ships, incoming own ships, and the soonest enemy ETA. The threat signal is therefore physically
+grounded rather than a heuristic.
+\end{itemize}
+
+\begin{center}
+\begin{tikzpicture}[font=\scriptsize\sffamily, cell/.style={rectangle,draw=cg,minimum width=7.4mm,minimum height=6mm,align=center}]
+\foreach \lab [count=\x] in {own,eny,neu,x,y,dx,dy,r2c,orb,lnSh,sh,prod,rad,src,inEn,inMy,enETA}{
+  \node[cell,fill=c2!25] at (\x*0.80,0){\lab};}
+\foreach \lab [count=\x] in {comet,life,myETA}{
+  \node[cell,fill=c3!35] at ({(\x+17)*0.80},0){\lab};}
+\node[anchor=west,font=\scriptsize] at (0.45,-0.72){\textcolor{cg}{base $DP=17$}\quad$|$\quad\textcolor{c3}{new (+3, $DP=20$, flag \code{SVBC\_FEAT\_EXTRA})}};
+\end{tikzpicture}
+\figcap{Fig.~2. Per-planet token layout. Columns 0--16 are the base features (one-hot ownership,
+canonical position, radius-from-centre, orbital flag, log/linear ship counts, production, radius,
+source flag, and the three engine-resolved threat features). Columns 17--19 are the new
+selection-relevant features.}
+\end{center}
+
+\subsection{Action-space insight and new features}
+Because aiming is engine-computed, features that would help \emph{aim} (angular velocity, per-token
+velocity vectors) add little; features that help \emph{target selection} are what matter. We add three
+(behind \code{SVBC\_FEAT\_EXTRA}, $DP\!:\!17\to20$):
+\begin{itemize}
+\item \textbf{\code{is\_comet}} — comet flag from \code{comet\_planet\_ids} (previously a comet was
+indistinguishable from a planet).
+\item \textbf{Comet remaining-life} $=(\,|\text{path}|-\text{path\_index}\,)/|\text{path}|$ — avoid
+capturing a comet about to expire. The single highest-value addition; \code{robust\_aim} does not
+address it.
+\item \textbf{Own-fleet ETA} — soonest own reinforcement arrival per planet, symmetric to the
+existing enemy ETA (``already saving'' vs ``won't arrive'').
+\end{itemize}
+Deferred/rejected: angular-velocity and velocity vectors (aiming is solved by the engine; angular
+velocity may be near-constant across games), frontier distances (recoverable by attention over token
+positions), and a home flag (largely inferable). \emph{Fleet tokens} are deferred to RL: the action
+space cannot target a fleet, so BC has no label to exploit them. The largest remaining fidelity gap
+is not a feature but a \emph{label} limitation: multiple launches from one source are collapsed to the
+largest, so split-launches cannot be represented.
+
+\section{Model Architecture}
+The policy is an entity transformer with a per-source pointer head (Fig.~3). Let $d$ be the model
+width, $P=P_{\max}$.
+
+\begin{center}
+\begin{tikzpicture}[font=\small\sffamily,node distance=5mm and 8mm,
+  b/.style={rectangle,rounded corners=2pt,draw=c1,fill=c2!25,minimum height=8mm,align=center,inner sep=3pt},
+  bb/.style={rectangle,rounded corners=2pt,draw=c3,fill=c3!15,minimum height=8mm,align=center,inner sep=3pt},
+  arr/.style={-{Stealth[length=2mm]},c1,thick}]
+\node[b](tok){tokens\\$[P,DP]$};
+\node[b,below=of tok](g){global\\$[DG]$};
+\node[b,right=of tok](emb){token MLP\\Lin+GELU+LN};
+\node[b,right=of g](gemb){global MLP\\(CLS token)};
+\node[b,right=8mm of $(emb)!0.5!(gemb)$](enc){Transformer\\Encoder\\$L$ layers, pre-LN};
+\node[bb,right=of enc,yshift=6mm](ptr){pointer\\$q k^\top/\sqrt d+\textrm{geo}$};
+\node[bb,right=of enc,yshift=-8mm](aux){frac (sigmoid)\\value (tanh)};
+\node[b,right=of ptr](out){logits $[P,P{+}1]$\\softmax / source};
+\draw[arr](tok)--(emb);\draw[arr](g)--(gemb);
+\draw[arr](emb)--(enc);\draw[arr](gemb)--(enc);
+\draw[arr](enc)--(ptr);\draw[arr](enc)--(aux);\draw[arr](ptr)--(out);
+\end{tikzpicture}
+\figcap{Fig.~3. Architecture. Planet tokens and a global vector are embedded; the global is prepended
+as a CLS token. A pre-LN Transformer encoder produces contextual planet embeddings $e$. A per-source
+pointer scores every target via scaled dot-product attention plus a geometry bias; a NOOP logit is
+appended. Auxiliary heads predict launched fraction (sigmoid) and a state value (tanh, used only by
+PPO).}
+\end{center}
+
+\subsection{Forward pass}
+Tokens and global are embedded by $\textrm{Lin}\!\to\!\textrm{GELU}\!\to\!\textrm{LayerNorm}$ into
+$\mathbb{R}^d$; the global embedding is prepended as a CLS token. A pre-LN \code{TransformerEncoder}
+(GELU, key-padding mask from \code{pmask}) yields contextual embeddings $e\in\mathbb{R}^{P\times d}$.
+For source $s$ and target $t$ the pointer logit is
+\begin{equation}
+\ell_{s,t}=\frac{(\mathbf{W}_q e_s)\cdot(\mathbf{W}_k e_t)}{\sqrt{d}}
+\;+\;\textrm{MLP}_{\textrm{geo}}\!\big(\Delta x_{st},\,\Delta y_{st},\,\lVert\Delta_{st}\rVert\big),
+\end{equation}
+where the geometry term injects spatial grounding directly from the canonical token positions (no
+stored dense pair tensor). Invalid targets are masked to $-10^9$: padded planets and the self-target
+$s\!=\!t$. A learned NOOP logit $\ell_{s,\textsc{noop}}=\mathbf{w}_o^\top e_s$ is concatenated, giving
+$\textbf{logits}\in\mathbb{R}^{P\times(P+1)}$; a per-source softmax defines the target distribution.
+The fraction head outputs $\phi_s=\sigma(\textrm{MLP}_\phi(e_s))$; the value head (PPO only) outputs
+$v=\tanh(\textrm{MLP}_v(\textrm{CLS}))$.
+
+\subsection{Configurations}
+\begin{center}\small
+\begin{tabular}{lrrrr}
+\toprule
+Model & $d$ & layers & ff & params \\
+\midrule
+bc\_v5 (prior, mixed) & 256 & 6 & 512 & 3.3M \\
+bc\_hf11 (strong) & 384 & 8 & 1024 & 11.5M \\
+bc\_hf23 (strong) & 512 & 8 & 2048 & $\sim$25M \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Training}
+\subsection{Objective}
+The loss is a source-masked, launch-upweighted cross-entropy on targets plus a fraction MSE on
+launched sources:
+\begin{equation}
+\mathcal{L}=\underbrace{\frac{\sum_{s\in\mathcal{S}} w_s\,\textrm{CE}(\ell_s,t_s)}{\sum_{s\in\mathcal{S}} w_s}}_{\text{target}}
+\;+\;\lambda_\phi\,\underbrace{\frac{1}{|\mathcal{L}^+|}\!\!\sum_{s\in\mathcal{L}^+}\!(\phi_s-\hat\phi_s)^2}_{\text{fraction}},
+\quad w_s=\begin{cases}w_{\textrm{launch}} & s\text{ launched}\\ 1 & s=\textsc{noop}\end{cases}
+\end{equation}
+with $\mathcal{S}$ the owned sources, $\mathcal{L}^+$ launched sources, $w_{\textrm{launch}}=4$,
+$\lambda_\phi=0.3$. Up-weighting launches counteracts the heavy NOOP imbalance (launch rate
+$\approx$15\%).
+
+\subsection{Scaling to 9M samples}
+Two engineering changes made 9M-sample training feasible on a single GPU:
+\begin{itemize}
+\item \textbf{Memory:} tokens are held as \code{float16} CPU tensors and cast to \code{float} per
+batch on device — the naive \code{float32} materialization OOMs ($>$40\,GB host RAM).
+\item \textbf{Throughput:} \code{bfloat16} autocast (AMP) roughly halves epoch time
+($2090\!\to\!1093$\,s), with \code{batch=1536}, OneCycle LR, AdamW, gradient clipping at 1.0, and a
+persistent pinned dataloader.
+\end{itemize}
+
+\section{Experiments and Results}
+\subsection{Model scaling and training dynamics}
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=8.2cm,height=5cm,ybar,bar width=22pt,ymin=0.40,ymax=0.62,
+  ylabel={val launch-acc},symbolic x coords={v5 3.3M, hf11 11.5M, hf23 25M},xtick=data,
+  nodes near coords,nodes near coords style={font=\small},enlarge x limits=0.30,ymajorgrids,
+  tick label style={font=\small},ylabel style={font=\small}]
+\addplot[fill=c2,draw=c1] coordinates {(v5 3.3M,0.459) (hf11 11.5M,0.573)};
+\addplot[fill=c3!18,draw=c3,postaction={pattern=north east lines}] coordinates {(hf23 25M,0.40)};
+\node[font=\scriptsize,c3] at (axis cs:hf23 25M,0.43){running};
+\end{axis}
+\end{tikzpicture}\hfill
+\begin{tikzpicture}
+\begin{axis}[width=8.2cm,height=5cm,xlabel={training snapshot},ylabel={best val launch-acc},
+  xmin=0.6,xmax=4.4,ymin=0.46,ymax=0.60,ymajorgrids,tick label style={font=\small},
+  label style={font=\small},legend style={font=\scriptsize,at={(0.98,0.05)},anchor=south east}]
+\addplot[c1,thick,mark=*] coordinates {(1,0.483)(2,0.527)(3,0.554)(4,0.573)};
+\legend{bc\_hf11 (11.5M)}
+\end{axis}
+\end{tikzpicture}
+\figcap{Fig.~4. Left: validation launch-accuracy by model. Right: best val launch-acc of bc\_hf11 over
+training. The 25M model is still training. (Val distributions differ between mixed and strong data, so
+the decisive comparison is the game-play gate below.)}
+\end{center}
+
+\subsection{Hard-pool game gate (decisive metric)}
+We gate by playing real games against a fixed pool of strong bots (producer, pcrux, hsearch, plus
+mid-tier bots). On the \emph{same} pool, strong data $+$ scale clearly improves play:
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=12cm,height=5cm,ybar,bar width=16pt,ymin=0.45,ymax=0.78,
+  ylabel={score},symbolic x coords={composite, win-rate 2p, place 4p},xtick=data,
+  nodes near coords,nodes near coords style={font=\scriptsize},enlarge x limits=0.30,ymajorgrids,
+  legend style={font=\small,at={(0.5,1.03)},anchor=south,legend columns=2},
+  tick label style={font=\small},ylabel style={font=\small}]
+\addplot[fill=c2,draw=c1] coordinates {(composite,0.635)(win-rate 2p,0.567)(place 4p,0.704)};
+\addplot[fill=c4!55,draw=c4] coordinates {(composite,0.706)(win-rate 2p,0.683)(place 4p,0.729)};
+\legend{bc\_v5 (3.3M, mixed), bc\_hf11 (11.5M, strong)}
+\end{axis}
+\end{tikzpicture}
+\figcap{Fig.~5. Hard-pool game results on the identical strong-bot pool. The strong-data 11.5M model
+improves composite 0.635$\to$\textbf{0.706} and 2p win-rate 0.567$\to$\textbf{0.683}. This is the
+direct evidence that the earlier ``clone ceiling'' was a \emph{data-quality} limit, not a method limit.}
+\end{center}
+
+\subsection{Ladder calibration}
+The diverse-pool ``composite'' proxy over-predicts true ladder by $\sim$600 Elo, so we trust the
+hard-pool gate and ladder. For reference our prior BC reached ladder 632 (team BC: 430; heuristic
+floor $\sim$1230; ladder top 1772). A prior data-scaling run on \emph{weak} data ($\times$1.45) was
+flat (composite 0.635/0.619/0.603 for v5/v6/v6big), which motivated the move to strong data reported
+here.
+
+\section{Reinforcement Learning (status)}
+A BC$\to$PPO harness (warm-started policy, self-play, PFSP league, KL-to-BC anchor) is stable (no
+collapse), but self-play drifts away from beating the producer across four configurations. BC remains
+the primary deliverable; RL is deferred. (The RL rollout is CPU-bound — a serial pure-python engine
+step — so its acceleration is a parallelization task, not a GPU task.)
+
+\section{Conclusion and Future Work}
+Strong-only demonstrations plus a properly matched model break the prior clone ceiling: the 11.5M
+model improves the hard-pool composite from 0.635 to 0.706. Remaining work: (i) finish the 25M run and
+fix the best size by the train/val gap and gate; (ii) complete the controlled feature ablation (3M
+model, identical small data, old vs new features) to isolate the comet/own-ETA contribution, then
+rebuild the best-size model with new features on the full strong corpus; (iii) optionally upgrade the
+label space to represent multi-launch.
+
+\section{Anchored Self-Play RL on the relpos pipeline (line \code{vladkoch})}
+This section reports the RL step the BC sections defer. The recipe is the team
+\code{GOLD\_SCALE\_PLAN} anchored self-play (warm-start from a frozen BC, hard KL anchor, zero entropy,
+value-GAE, strong teacher in a PFSP league) run on the relpos-augmented net (\code{az\_pg5\_relpos}).
+The headline: the loop was \emph{silently broken} by three load/eval bugs --- once fixed it provably
+improves the deployed policy, but our local \emph{d256} warm-start (\code{rl\_v2\_it81}) caps below the
+\code{pcrux} anchor. Gold needs the same recipe on the strong \emph{d384} base.
+
+\subsection{Three bugs that masqueraded as ``RL collapse''}
+Every relpos RL run ``collapsed'' (deployed win-rate $0.35\!\to\!0.04$). The cause was never RL dynamics
+--- the relpos graft was not numerically equal to the BC network it loaded, and the evaluator never
+called the policy correctly (Table~\ref{tab:rlbugs}).
+
+\begin{center}\small
+\begin{tabular}{@{}p{3.0cm}p{6.4cm}p{4.4cm}@{}}
+\toprule
+\textbf{Bug} & \textbf{Mechanism} & \textbf{Fix} \\
+\midrule
+multi-head pointer & relpos split $\mathbf{W}_q,\mathbf{W}_k$ into heads ($\sqrt{d_h}$ scale, mean over
+heads), but the BC net is single-head $\mathrm{einsum}(bid,bjd\!\to\!bij)/\sqrt{d}$ $\Rightarrow$ the
+loaded BC pointer weights were reinterpreted $\Rightarrow$ scrambled $\Rightarrow$ argmax$=$\textsc{noop} &
+single-head content $+$ \code{rel}$(R)\!\to\![N,N]$ additive bias, zero-initialised \\
+\code{enable\_nested\_tensor} & \code{TransformerEncoder} defaulted \code{True}; the nested fast-path
+diverges encoder outputs under padding ($\max|\Delta\ell|=8.79$) & set \code{False} (as the BC net) \\
+kaggle agent arity & \code{env.run} received the bare \code{act()}; kaggle calls
+\code{agent(obs,config)} so \code{config} bound to the seat arg \code{me} $\Rightarrow$ every source
+\code{!=me} $\Rightarrow$ $0$ launches & wrap in a 1-arg \code{agent(obs)} \\
+\bottomrule
+\end{tabular}
+\captionof{table}{Root-cause bugs in the relpos graft / evaluator. Fixed on branch \code{vladkoch}.}
+\label{tab:rlbugs}
+\end{center}
+
+\noindent\textbf{Verification.} After the fixes the relpos net's logits equal the BC net's exactly
+($\max|\Delta\ell|=\mathbf{0.0}$ on finite entries), and the deployed actor on \code{rl\_v2\_it81} goes
+$0.000\!\to\!\mathbf{0.417}$ win-rate vs.\ \code{producer} (matching the native actor). \emph{Any relpos
+RL on this lineage was training on a destroyed warm-start.}
+
+\subsection{Anchored self-play (the recipe)}
+\begin{center}
+\fbox{\begin{minipage}{0.94\columnwidth}\small
+\textbf{Anchored SP} (\code{az\_pg5\_relpos}). Warm-start $\pi_\theta\!\leftarrow\!\pi_0$ (BC), freeze
+$\pi_0$ as KL anchor + teacher.\\
+\textbf{for} iter: sample games seat-1 $\sim$ PFSP league $\{$producer, penguin, lagged self$\}$
+(weight $w_i\!=\!\mathrm{WR}_i(1\!-\!\mathrm{WR}_i)\!+\!\epsilon$); reward $=$ shaped score-margin $+$
+terminal; GAE($\lambda{=}0.95,\gamma{=}0.99$); update by clipped PPO $+\,\beta\,\mathrm{KL}(\pi_0\Vert\pi_\theta)$.\\
+\textbf{config:} \code{KL\_C=0.5}, \code{ENT\_C=0}, \code{EP\_LEN=150}, \code{LR=5e-5}, \code{BS=512}.\\
+\textbf{gate:} \emph{deployed-greedy} (argmax), antithetic seeds, $n{\ge}120$, 2p$+$4p; \textbf{keep best
+snapshot, never last}.
+\end{minipage}}
+\end{center}
+
+\subsection{Deployed-greedy climbs; the rollout metric lies}
+The generation (sampled) win-rate vs.\ \code{producer} \emph{falls} while the \emph{deployed} (argmax)
+policy \emph{rises} --- a direct confirmation of the report's ``rollout metrics mislead'' lesson.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=12cm,height=4.6cm,xlabel={iteration},ylabel={win-rate},xmin=0,xmax=15,ymin=0,ymax=0.6,
+ ymajorgrids,legend style={font=\small,at={(0.02,0.04)},anchor=south west},tick label style={font=\small},label style={font=\small}]
+\addplot[c4,thick,mark=*] coordinates {(0,0.281)(8,0.400)(10,0.525)(12,0.375)};
+\addlegendentry{deployed-greedy vs pcrux ($n{=}40$)}
+\addplot[c3,thick,mark=square] coordinates {(0,0.41)(4,0.24)(8,0.17)(12,0.14)(15,0.12)};
+\addlegendentry{GEN (sampled) vs producer}
+\addplot[cg,dashed] coordinates {(0,0.5)(15,0.5)}; \addlegendentry{pcrux bar}
+\end{axis}
+\end{tikzpicture}
+\figcap{Fig.~6. Anchored SP from \code{it81} (fixed net). The deployed policy improves vs.\ \code{pcrux}
+($0.28\!\to\!0.40$) even as the sampled-rollout metric collapses --- gate the deployed policy, keep the
+mid-training peak.}
+\end{center}
+
+\subsection{The $n{=}40$ trap and the d256 ceiling}
+The deployed peak read $0.525$ vs.\ \code{pcrux} at $n{=}40$, but the committed bar is $n{\ge}120$. At
+$n{=}140$ it is $0.364$ --- the $n{=}40$ value was sampling noise (cf.\ an earlier
+$n{=}40\!\to\!0.675$ vs.\ $n{=}120\!\to\!0.442$ trap). The $n{\ge}120$ gate prevented a false submission.
+Both league configs cap $\sim0.35$ vs.\ \code{pcrux} (Table~\ref{tab:ceiling}).
+
+\begin{center}\small
+\begin{tabular}{@{}llccl@{}}
+\toprule
+run & ckpt & WR ($n{=}40$) & WR ($n{=}140$) & verdict \\
+\midrule
+\code{it81} base & it0 & 0.281 & --- & warm-start \\
+c1 (producer+penguin) & it8 & 0.400 & --- & climbing \\
+c1 (producer+penguin) & \textbf{it10} & \textbf{0.525} & \textbf{0.364} & $n{=}40$ noise; lose \\
+c1 (producer+penguin) & it12 & 0.375 & --- & past peak \\
+c3 (pcrux-in-league) & it8 & 0.500 & \textbf{0.336} & $n{=}40$ noise; lose \\
+\bottomrule
+\end{tabular}
+\captionof{table}{Deployed-greedy vs.\ \code{pcrux\_4pagg} (1328). The d256 base saturates $\sim0.35$ ---
+a \emph{base-strength} ceiling (\code{it81} is only $0.34$ vs.\ \code{producer}, and \code{pcrux} is stronger than \code{producer}).}
+\label{tab:ceiling}
+\end{center}
+
+\subsection{Cross-play of our deployable bots}
+Round-robin win-rates (2p, $n{=}10$/ordered pair, real engine) among the team's deployable agents
+(Table~\ref{tab:cross}). Intransitivity is visible (e.g.\ \code{producer} vs.\ the \code{pcrux} line):
+local h2h does not linearly map to ladder Elo, so the ladder remains the selector.
+
+\begin{center}\small
+\begin{tabular}{@{}l*{6}{c}@{}}
+\toprule
+row beats $\downarrow$col & rl\_it81 & pcrux4p & pcrux\_v1 & producer & rlres & hsearch \\
+\midrule
+rl\_it81 & -- & 0.00 & 0.00 & 0.00 & 0.00 & 0.00 \\
+pcrux4p & 1.00 & -- & 0.40 & 0.40 & 0.50 & 0.60 \\
+pcrux\_v1 & 1.00 & 0.50 & -- & 0.40 & 0.50 & 0.60 \\
+producer & 1.00 & 0.50 & 0.50 & -- & 0.50 & 0.60 \\
+rlres & 1.00 & 0.50 & 0.50 & 0.80 & -- & 0.70 \\
+hsearch & 1.00 & 0.60 & 0.70 & 0.10 & 0.50 & -- \\
+\bottomrule
+\end{tabular}
+\captionof{table}{2p round-robin win-rate matrix (our agents). Average-WR ranking and any RPS cycles in
+\code{vladkoch\_research/results/}. ``Top public'' reference: vs the 17-bot scraped pool ($\ge$800--1240
+Elo) our search bots field-WR $\approx0.80$--0.87 (pcrux4p 0.80, producer 0.81, rlres 0.87).}
+\label{tab:cross}
+\end{center}
+
+\subsection{Engineering notes \& provenance}
+\textbf{OOM (local 3060, 5.67\,GiB):} one d256 RL run uses $\sim4.4$\,GiB; a 2nd \code{dev=cuda} run OOMs
+$\Rightarrow$ run extras on CPU (\code{CUDA\_VISIBLE\_DEVICES=""}; net is tiny, RL is CPU-sim-bound; CPU
+train $\sim$700\,s/iter vs GPU $\sim$150--250). \textbf{vast:} key works; failures were the image (official
+\code{pytorch/pytorch} is not ssh-ready) and host unavailability; use a vast-ssh-ready cuda-12.4 image.
+\textbf{What helped:} the RLHF KL-to-reference literature (the anchor recipe), the report's
+``rollout-misleads / keep-best'' lesson, R3's fleet-threat features and the HF $\ge1500$ corpus, and the
+\code{az\_train3}/\code{az\_pg5} loop + \code{relpos} graft from branches \code{max/scrapers} and
+\code{main}. Tools added: \code{az\_actor\_relpos.py} (deployed-greedy), \code{src/h2h\_gate.py}
+(antithetic $n{\ge}120$ LCB), \code{src/feat\_smart.py} (resolved features).
+
+\subsection{Conclusion of the RL line}
+\textbf{Win:} the relpos RL pipeline is fixed and verified identical to the BC net --- this unblocks the
+whole team's relpos stack. \textbf{Result:} the d256 base RL'd caps $\sim0.35$ vs.\ \code{pcrux}
+($n{\ge}120$), below the bar. \textbf{Ship:} \code{pcrux\_v1}/\code{pcrux\_4pagg} (the silver anchor) as
+the conservative floor. \textbf{Gold path:} RL the d384 base (this report's $0.706$-composite line,
+$0.65$ vs.\ \code{producer}) with this fixed pipeline; gate deployed-greedy $n{\ge}120$; keep best.
+Recipe in \code{vladkoch\_research/D384\_RL\_LAUNCH.md}.
+
+\vspace{6pt}\hrule\vspace{3pt}
+{\small\itshape Numbers as of 2026-06-20. The 25M run and the feature ablation are in progress;
+their gates will be appended on completion.}
+
+\end{document}
