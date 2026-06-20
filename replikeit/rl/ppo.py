@@ -18,6 +18,7 @@ shaping that anneals out. Gates vs producer_v2s each eval.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import math
 import os
@@ -28,6 +29,13 @@ import time
 import numpy as np
 import torch
 import torch.nn.functional as F
+
+
+def _autocast(dev):
+    """bf16 autocast on CUDA (halves ppo_update activation VRAM + faster); no-op
+    elsewhere. Logits/value are upcast to fp32 before the loss for PPO stability."""
+    return (torch.autocast("cuda", dtype=torch.bfloat16) if dev == "cuda"
+            else contextlib.nullcontext())
 
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 for _p in (_ROOT, os.path.join(_ROOT, "replikeit")):
@@ -157,7 +165,7 @@ def net_agent(net, dev, ms, defend=1.5):
     """Wrap a (frozen) net as an agent(obs, config) callable -> for PFSP snapshot
     opponents. argmax policy + defensive reserve (same as the gate)."""
     def agent(observation, configuration=None):
-        st = state_from_obs(observation)
+        st = sim.state_from_obs(observation)
         se = int(observation["player"])
         logits, frac, _v, fts = eval_policy(net, [(st, se)], dev)
         chosen, _lp, _e = sample_turn(logits[0].float().cpu(), fts[0]["smask"], sample=False)
@@ -212,9 +220,10 @@ def _alive(state, seat):
 # self-play rollout (2p): both seats = current policy, collect both trajectories
 # --------------------------------------------------------------------------- #
 @torch.no_grad()
-def rollout_selfplay(net, init_states, max_steps, dev, ms, shape_w):
+def rollout_selfplay(net, init_states, max_steps, dev, ms, shape_w, sample=True):
     """init_states: list of fresh 2p sim states. Returns a flat transition buffer
-    and episode stats. Both seats are on-policy; we collect both."""
+    and episode stats. Both seats are on-policy; we collect both. sample=False
+    (argmax) makes the rollout deterministic -> used to check parallel==serial."""
     n = len(init_states)
     states = [copy.deepcopy(s) for s in init_states]
     done = [False] * n
@@ -234,7 +243,7 @@ def rollout_selfplay(net, init_states, max_steps, dev, ms, shape_w):
         moves_by_game = {g: [None, None] for g in active}
         for k, (g, se) in enumerate([(g, se) for g in active for se in (0, 1)]):
             ft = fts[k]
-            chosen, logp, _ent = sample_turn(logits_c[k], ft["smask"], sample=True)
+            chosen, logp, _ent = sample_turn(logits_c[k], ft["smask"], sample=sample)
             mv = materialize(states[g], se, chosen, frac_c[k], ft, ms)
             moves_by_game[g][se] = mv
             tj = traj[(g, se)]
@@ -280,7 +289,8 @@ def rollout_selfplay(net, init_states, max_steps, dev, ms, shape_w):
                 buf["gv"].append(tj["gv"][t]); buf["chosen"].append(tj["chosen"][t])
                 buf["sm"].append(tj["sm"][t]); buf["adv"].append(adv[t])
                 buf["ret"].append(ret[t]); buf["logp"].append(tj["logp"][t])
-    stats = {"selfplay_wr_seat0": wins / max(1, ngames), "n_trans": len(buf["tok"])}
+    stats = {"selfplay_wr_seat0": wins / max(1, ngames), "n_trans": len(buf["tok"]),
+             "wins": wins, "ngames": ngames}
     return buf, stats
 
 
@@ -380,7 +390,9 @@ def ppo_update(net, opt, buf, dev, epochs=2, bs=2048, clip=0.2, vf=0.5,
         perm = torch.randperm(N, device=dev)
         for s in range(0, N, bs):
             idx = perm[s:s + bs]
-            logits, _frac, value = net(tok[idx], pm[idx], gv[idx], return_value=True)
+            with _autocast(dev):
+                logits, _frac, value = net(tok[idx], pm[idx], gv[idx], return_value=True)
+            logits = logits.float(); value = value.float()            # fp32 loss math
             lp = F.log_softmax(logits, dim=-1)                        # [b,P,P+1]
             ch = chosen[idx].clamp(min=0)                            # [b,P]
             sel = lp.gather(2, ch.unsqueeze(-1)).squeeze(-1)         # [b,P] per-source new
@@ -396,9 +408,9 @@ def ppo_update(net, opt, buf, dev, epochs=2, bs=2048, clip=0.2, vf=0.5,
             ent_m = (ent * m).sum() / msum
             kl_t = torch.zeros((), device=dev)
             if teacher is not None and beta_kl > 0:
-                with torch.no_grad():
+                with torch.no_grad(), _autocast(dev):
                     t_logits, _tf = teacher(tok[idx], pm[idx], gv[idx])
-                    t_lp = F.log_softmax(t_logits, dim=-1)
+                t_lp = F.log_softmax(t_logits.float(), dim=-1)
                 # KL(current || teacher) per source, masked (anchor to BC)
                 kl_src = (lp.exp() * (lp - t_lp)).sum(-1)            # [b,P]
                 kl_t = (kl_src * m).sum() / msum
@@ -418,16 +430,22 @@ def ppo_update(net, opt, buf, dev, epochs=2, bs=2048, clip=0.2, vf=0.5,
 # --------------------------------------------------------------------------- #
 # init fresh 2p game states via the kaggle env (real board layout)
 # --------------------------------------------------------------------------- #
-def fresh_states(n, seed0):
+def fresh_states_seeds(seeds):
+    """Build fresh 2p sim states for an explicit list of seeds (so parallel shards
+    get disjoint, reproducible boards)."""
     import contextlib, io
     from kaggle_environments import make
     out = []
-    for i in range(n):
+    for s in seeds:
         with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
-            env = make("orbit_wars", configuration={"seed": seed0 + i}, debug=False)
+            env = make("orbit_wars", configuration={"seed": int(s)}, debug=False)
             env.reset(2)
         out.append(sim.state_from_obs(env.steps[0][0].observation))
     return out
+
+
+def fresh_states(n, seed0):
+    return fresh_states_seeds([seed0 + i for i in range(n)])
 
 
 def gate_vs_producer(net, dev, ms, n=20, seed0=90000):
@@ -475,6 +493,8 @@ def main():
     ap.add_argument("--max-snaps", type=int, default=6)
     ap.add_argument("--gate-every", type=int, default=5)
     ap.add_argument("--gate-n", type=int, default=20)
+    ap.add_argument("--workers", type=int, default=1,
+                    help="parallel CPU rollout workers (1=serial)")
     args = ap.parse_args()
 
     dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -502,23 +522,42 @@ def main():
         print(f"[ppo] league: kuni05 + frozen-BC + PFSP snaps (every {args.snap_every})")
     snapshots = []   # (name, callable)
 
+    pr = None
+    if args.workers > 1:
+        from .parallel import ParallelRollout
+        opp_paths = [args.league_opp] if args.prod_games > 0 else None
+        pr = ParallelRollout(ck["cfg"], args.workers, opp_paths=opp_paths)
+        print(f"[ppo] parallel rollout: {args.workers} CPU workers"
+              + ("  (PFSP self-snapshots disabled in parallel mode)"
+                 if args.snap_every else ""))
+
     base = gate_vs_producer(net, dev, ms, n=args.gate_n)
     print(f"[ppo] iter0 gate WR vs producer = {base:.3f}")
     best = base
     for it in range(1, args.iters + 1):
         t0 = time.time()
         net.eval()
-        states = fresh_states(args.games, seed0=1000 + it * args.games)
-        buf, st = rollout_selfplay(net, states, args.max_steps, dev, ms, args.shape_w)
         vs_wr = -1.0
-        if args.prod_games > 0:
-            pool = static_pool + snapshots
-            weights = [1.0, 1.0][:len(static_pool)] + [2.0] * len(snapshots)
-            pick = random.choices(range(len(pool)), weights=weights, k=args.prod_games)
-            opp_agents = [pool[i][1] for i in pick]
-            pstates = fresh_states(args.prod_games, seed0=500000 + it * args.prod_games)
-            pbuf, pst = rollout_vs_agent(net, pstates, opp_agents, args.max_steps, dev, ms, args.shape_w)
-            buf = merge_bufs(buf, pbuf); vs_wr = pst["vs_opp_wr"]
+        if pr is not None:
+            pr.broadcast(net)
+            seeds = [1000 + it * args.games + i for i in range(args.games)]
+            buf, st = pr.selfplay(seeds, args.max_steps, ms, args.shape_w)
+            if args.prod_games > 0:
+                pseeds = [500000 + it * args.prod_games + i for i in range(args.prod_games)]
+                pbuf, pst = pr.vs_agents(pseeds, [args.league_opp] * args.prod_games,
+                                         args.max_steps, ms, args.shape_w)
+                buf = merge_bufs(buf, pbuf); vs_wr = pst["vs_opp_wr"]
+        else:
+            states = fresh_states(args.games, seed0=1000 + it * args.games)
+            buf, st = rollout_selfplay(net, states, args.max_steps, dev, ms, args.shape_w)
+            if args.prod_games > 0:
+                pool = static_pool + snapshots
+                weights = [1.0, 1.0][:len(static_pool)] + [2.0] * len(snapshots)
+                pick = random.choices(range(len(pool)), weights=weights, k=args.prod_games)
+                opp_agents = [pool[i][1] for i in pick]
+                pstates = fresh_states(args.prod_games, seed0=500000 + it * args.prod_games)
+                pbuf, pst = rollout_vs_agent(net, pstates, opp_agents, args.max_steps, dev, ms, args.shape_w)
+                buf = merge_bufs(buf, pbuf); vs_wr = pst["vs_opp_wr"]
         net.train()
         info = ppo_update(net, opt, buf, dev, ent_coef=args.ent,
                           teacher=teacher, beta_kl=args.beta_kl)
@@ -535,11 +574,13 @@ def main():
                            os.path.join(MODELS, f"{args.out}.pt"))
                 line += " *"
         print(line, flush=True)
-        if args.snap_every and it % args.snap_every == 0:
+        if pr is None and args.snap_every and it % args.snap_every == 0:
             snapshots.append((f"snap{it}", net_agent(snapshot_net(net, ck["cfg"], dev), dev, ms)))
             if len(snapshots) > args.max_snaps:
                 snapshots.pop(0)
             print(f"[ppo]   + PFSP snapshot (pool now {len(static_pool)+len(snapshots)})", flush=True)
+    if pr is not None:
+        pr.close()
     print(f"[ppo] best gate WR vs producer = {best:.3f}")
 
 

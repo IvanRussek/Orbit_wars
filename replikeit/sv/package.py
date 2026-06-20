@@ -60,6 +60,17 @@ def _copy_rewrite(src, dst, subs):
         f.write(txt)
 
 
+def _ckpt_extra(path):
+    """Detect whether the checkpoint expects DP20 (extra features). The kaggle
+    sandbox has no SVBC_FEAT_EXTRA env, so we bake an explicit _EXTRA into the
+    bundled featurizer to match the model's first-layer input dim."""
+    import torch
+    ck = torch.load(path, map_location="cpu", weights_only=False)
+    w = [v for k, v in ck["state"].items() if k.endswith("tok.0.weight")]
+    dp = int(w[0].shape[1]) if w else 17
+    return dp == 20
+
+
 def build(ckpt, tag, defend, noop_bias):
     out = os.path.join(SUBS, f"svbc_{tag}")
     lib = os.path.join(out, "svlib")
@@ -72,11 +83,16 @@ def build(ckpt, tag, defend, noop_bias):
     shutil.copy(os.path.join(ROOT, "orbital.py"), os.path.join(lib, "orbital.py"))
     shutil.copy(os.path.join(ROOT, "sim.py"), os.path.join(lib, "sim.py"))
 
-    # features.py: drop the repo-root sys.path hack, use package-relative orbital
+    # features.py: drop the repo-root sys.path hack, use package-relative orbital,
+    # and BAKE _EXTRA (DP) to match the ckpt (sandbox has no SVBC_FEAT_EXTRA env)
+    extra = _ckpt_extra(os.path.join(MODELS, f"{ckpt}.pt"))
+    print(f"[pkg] {ckpt}: DP={'20 (extra feats)' if extra else '17 (legacy)'} -> bake _EXTRA={extra}")
     _copy_rewrite(
         os.path.join(HERE, "features.py"), os.path.join(lib, "features.py"),
         [(r"_ROOT = os\.path\.abspath.*?from orbital import first_collision",
-          "from .orbital import first_collision", )],
+          "from .orbital import first_collision"),
+         (r'_EXTRA = os\.environ\.get\("SVBC_FEAT_EXTRA"\) == "1"',
+          f"_EXTRA = {extra}")],
     )
     # model.py: relative imports already fine
     shutil.copy(os.path.join(HERE, "model.py"), os.path.join(lib, "model.py"))
