@@ -1,117 +1,222 @@
 \documentclass[11pt]{article}
 \usepackage[T1]{fontenc}
 \usepackage[utf8]{inputenc}
-\usepackage{geometry}\geometry{a4paper,margin=2.1cm}
-\usepackage{booktabs,amsmath,amssymb,xcolor}
+\usepackage{geometry}\geometry{a4paper,margin=2.0cm}
+\usepackage{booktabs,amsmath,amssymb,xcolor,enumitem}
 \usepackage{tikz}\usepackage{pgfplots}\pgfplotsset{compat=1.17}
-\usetikzlibrary{arrows.meta,positioning,calc}
+\usetikzlibrary{arrows.meta,positioning,calc,fit,backgrounds}
 \usepackage{caption}
-\usepackage[colorlinks=true,linkcolor=blue,urlcolor=blue]{hyperref}
+\usepackage[colorlinks=true,linkcolor=blue,urlcolor=blue,citecolor=blue]{hyperref}
 \definecolor{ok}{RGB}{30,130,60}\definecolor{bad}{RGB}{180,40,40}\definecolor{warn}{RGB}{200,120,0}
-\newcommand{\code}[1]{\texttt{#1}}
-\title{\textbf{Orbit Wars: Fixing and Running Anchored Self-Play RL (relpos)}\\[3pt]
-\large Three load/eval bugs, the $n{=}40$ trap, and the d256 ceiling --- a results note}
-\author{Line \code{vladkoch} (with Claude Code)}
-\date{20 June 2026}
+\definecolor{cb}{RGB}{40,90,150}
+\newcommand{\code}[1]{\texttt{\small #1}}
+\title{\textbf{Orbit Wars: Fixing and Running Anchored Self-Play RL on the relpos pipeline}\\[3pt]
+\large A standalone results report --- three load/eval bugs, the $n{=}40$ trap, the d256 ceiling,
+and the cross-play matrix}
+\author{Line \code{vladkoch} (V.~Kochetov, with Claude Code)}
+\date{20 June 2026 \quad (lock 23 June)}
 \begin{document}\maketitle
 
 \begin{abstract}\noindent
-Implementing the \code{GOLD\_SCALE\_PLAN} anchored self-play recipe on the runnable \code{az\_pg5\_relpos}
-loop surfaced \textbf{three stacked bugs that silently destroyed the policy} on load/eval (not RL
-dynamics). After fixing them the relpos network is numerically identical to \code{az\_train3} and the
-deployed-greedy policy genuinely improves. A rigorous $n{\ge}120$ gate then caught a small-$n$ false
-positive ($0.525\!\to\!0.364$ vs \code{pcrux}) and established that our \emph{d256} base (\code{rl\_v2\_it81})
-caps at $\sim0.36$ vs the \code{pcrux\_4pagg} anchor --- a base-strength wall, not a tuning gap. The
-conservative floor \code{pcrux\_4pagg} (1328) ships; gold requires RL'ing the stronger \emph{d384} base
-with this now-correct pipeline.
+We implemented the team \code{GOLD\_SCALE\_PLAN} \emph{anchored self-play} recipe (warm-start from a
+frozen behavior-cloning policy, hard KL anchor, zero entropy, value-GAE, strong teacher in a PFSP league)
+on the relpos-augmented network \code{az\_pg5\_relpos}. The loop was \textbf{silently broken by three
+load/eval bugs} that made every run ``collapse'' --- none of them RL dynamics. After fixing them the
+relpos network is \emph{numerically identical} to the base \code{az\_train3} network (max logit diff
+$0.0$), and the deployed policy provably improves (the warm-start \code{it81} goes $0.000\!\to\!0.417$
+win-rate vs.\ \code{producer}). A rigorous $n{\ge}120$ deployed-greedy gate then caught a small-sample
+false positive ($0.525\!\to\!0.364$ vs.\ \code{pcrux}) and established that our local \emph{d256} base
+caps at $\sim0.35$ vs.\ the \code{pcrux\_4pagg} anchor (1328) --- a base-strength wall, not a tuning gap.
+Conclusion: ship the heuristic-search floor; spend gold compute RL'ing the stronger \emph{d384} base with
+this now-correct pipeline.
 \end{abstract}
 
-\section{The three bugs (all in the relpos graft / eval)}
-Every prior ``RL collapse'' (WR $0.35\!\to\!0.04$) traced to these, fixed on branch \code{vladkoch}
-(\code{6f4489b}, \code{f435bb4}):
+\section{Context and goal}
+\emph{Orbit Wars} is a 2/4-player orbital RTS on Kaggle (planets orbit a central sun on a
+$100{\times}100$ board; a bot returns per-planet launches \code{[src, angle, ships]}; the launch angle is
+solved by the engine, so the learned problem is \emph{target selection $+$ sizing}). The frontier is RL/
+RL+search; heuristics cap $\sim$1230--1330. Our anchor is the heuristic-search \code{pcrux\_4pagg}
+(ladder Elo 1328); a bot is a real upgrade only if it beats it at $n{\ge}120$ head-to-head and holds 4p.
+This report covers the RL step: anchored self-play on \code{az\_pg5\_relpos} (PPO$+$GAE$+$PFSP league $+$
+KL-to-frozen-BC $+$ a relative-position/comet pair bias), warm-started from our strongest learned net
+\code{rl\_v2\_it81} (a d256/ff4 \code{az\_train3}-lineage network).
+
+\section{Three bugs that masqueraded as ``RL collapse''}
+Every relpos RL run ``collapsed'' (deployed win-rate $0.35\!\to\!0.04$ over a few iterations). The cause
+was never RL dynamics --- the relpos graft was not numerically equal to the network it loaded, and the
+evaluator never called the policy correctly.
+
 \begin{table}[h]\centering\small
-\caption{Root causes. The net was never equal to \code{az\_train3} on load; the eval never called the net right.}
-\begin{tabular}{@{}p{0.26\textwidth}p{0.45\textwidth}p{0.20\textwidth}@{}}
+\caption{Root-cause bugs in the relpos graft / evaluator. All fixed on branch \code{vladkoch}
+(\code{6f4489b}, \code{f435bb4}).}\label{tab:bugs}
+\begin{tabular}{@{}p{2.8cm}p{7.0cm}p{4.4cm}@{}}
 \toprule
 \textbf{Bug} & \textbf{Mechanism} & \textbf{Fix} \\
 \midrule
-multi-head pointer & \code{make\_net\_relpos} split \code{wq/wk} into heads ($dh^{-1/2}$, mean) but
-\code{az\_train3} is single-head \code{einsum("bid,bjd->bij")}$\cdot d^{-1/2}$ $\Rightarrow$ a BC
-checkpoint's single-head weights were reinterpreted $\Rightarrow$ scrambled pointer $\Rightarrow$ NOOP &
-single-head content $+$ \code{rel(R)}$\to[N,N]$ additive zero-init bias \\
-\code{enable\_nested\_tensor} & \code{TransformerEncoder} defaulted \code{True}; the nested fast-path
-diverges encoder outputs under padding ($8.79$ logit diff) & \code{enable\_nested\_tensor=False} (as
-\code{az\_train3}) \\
-kaggle agent arity & \code{env.run} got raw \code{act()}; kaggle calls \code{agent(obs,config)} so
-\code{config} bound to \code{me=} $\Rightarrow$ \code{p[1]!=me} always $\Rightarrow$ $0$ moves & 1-arg
-\code{agent(obs)} wrapper (harness $+$ gate) \\
+multi-head pointer & relpos split $\mathbf{W}_q,\mathbf{W}_k$ into $H$ heads ($d_h^{-1/2}$ scale, mean
+over heads), but \code{az\_train3} scores targets single-head:
+$\ell_{ij}=\mathrm{einsum}(bid,bjd){\cdot}d^{-1/2}$. Loading the single-head BC \code{wq/wk} into the
+multi-head module \emph{reinterprets} the weight blocks $\Rightarrow$ scrambled pointer $\Rightarrow$
+$\arg\max=\textsc{noop}$. & single-head content $+$ \code{rel}$(R)\!\to\![N,N]$ additive bias,
+zero-initialised \\
+\code{enable\_nested\_tensor} & \code{nn.TransformerEncoder} defaults this \code{True}; the nested
+fast-path returns different outputs under key-padding than the dense path
+($\max|\Delta\ell|{=}8.79$). \code{az\_train3} sets it \code{False}. & \code{enable\_nested\_tensor=False} \\
+kaggle agent arity & \code{env.run} received the bare \code{act()}; kaggle calls
+\code{agent(obs, config)}, so \code{config} bound to the seat argument \code{me} $\Rightarrow$ every
+source planet \code{owner != me} $\Rightarrow$ $0$ launches every turn. & wrap in a 1-arg
+\code{agent(obs)} (used by the harness and the gate) \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\noindent\textbf{Verification.} After the fixes the relpos net's logits equal \code{az\_train3}'s exactly
-(max diff $\mathbf{0.0}$ on finite entries), and the deployed actor on \code{rl\_v2\_it81} goes
-$0.000\to\mathbf{0.417}$ vs \code{producer} (matching the native \code{az\_actor3}). \emph{Anyone running
-relpos RL on the az\_train3 lineage had a destroyed warm-start.}
-
-\section{Deployed-greedy climbs; gen-WR misleads}
-Generation (sampled, temperature 1) WR vs \code{producer} \emph{drifts down} while the \emph{deployed}
-(argmax) policy improves --- exactly the reports' warning to gate the deployed policy and keep the best
-snapshot, never the last.
+\paragraph{The pointer/encoder fix, schematically.}
 \begin{center}
-\begin{tikzpicture}
-\begin{axis}[width=0.82\textwidth,height=5cm,xlabel={iteration},ylabel={WR vs pcrux / producer},
- ymin=0,ymax=0.6,xmin=0,xmax=15,grid=both,legend pos=south west,
- title={\small Anchored-SP from it81 (fixed net): deployed-greedy vs gen}]
-\addplot[thick,mark=*,color=ok] coordinates {(0,0.281)(8,0.400)(10,0.525)(12,0.375)};
-\addlegendentry{deployed-greedy vs pcrux ($n{=}40$)}
-\addplot[thick,mark=square,color=bad] coordinates {(0,0.41)(4,0.24)(8,0.17)(12,0.14)(15,0.12)};
-\addlegendentry{GEN (sampled) vs producer}
-\addplot[dashed,color=warn] coordinates {(0,0.5)(15,0.5)};
-\addlegendentry{pcrux bar}
-\end{axis}
+\begin{tikzpicture}[node distance=5mm and 11mm,
+ b/.style={draw,rounded corners,align=center,font=\scriptsize,inner sep=4pt},
+ ar/.style={-{Latex[length=2mm]}}]
+\node[b,fill=cb!8] (h) {encoder $h$\\(nested=False)};
+\node[b,right=of h] (qk) {single-head\\$qk^\top{/}\sqrt d$};
+\node[b,below=7mm of qk,fill=warn!12] (rel) {\code{rel}(R)$\to[N,N]$\\zero-init};
+\node[b,right=14mm of qk,fill=ok!12] (tgt) {pointer\\$+$ NOOP};
+\node[b,right=of tgt] (out) {logits $[N,N{+}1]$};
+\draw[ar] (h)--(qk); \draw[ar] (qk)--(tgt); \draw[ar] (rel)-|(tgt); \draw[ar] (tgt)--(out);
+\node[font=\scriptsize,align=left,below=4mm of rel] {$R\in\mathbb{R}^{N\times N\times 11}$: dist, bearing,\\orbit-phase, reach (intercept), comet};
 \end{tikzpicture}
 \end{center}
 
+\paragraph{Verification.} After the fixes the relpos network's logits equal \code{az\_train3}'s exactly
+($\max|\Delta\ell|=\mathbf{0.0}$ on finite entries), and the deployed actor on \code{rl\_v2\_it81} goes
+$0.000\!\to\!\mathbf{0.417}$ vs.\ \code{producer} (matching the native \code{az\_actor3}, which the broken
+relpos actor scored $0.000$ against). \emph{Any relpos RL on this lineage was training on a destroyed
+warm-start --- this affects the whole team's relpos stack.}
+
+\section{The anchored self-play recipe}
+\begin{center}
+\fbox{\begin{minipage}{0.93\linewidth}\small
+\textbf{Anchored SP} (\code{az\_pg5\_relpos}). Warm-start $\pi_\theta\!\leftarrow\!\pi_0$; freeze $\pi_0$
+as KL anchor $+$ teacher.\\
+\textbf{for} iter: roll out games, seat-1 $\sim$ PFSP league $\{$producer, penguin, lagged self$\}$
+(weight $w_i=\mathrm{WR}_i(1{-}\mathrm{WR}_i)+\epsilon$); reward $=$ shaped score-margin $+$ terminal;
+$A_t$ via GAE($\lambda{=}0.95,\gamma{=}0.99$); update by clipped PPO with anchor
+$+\beta\,\mathrm{KL}(\pi_0\Vert\pi_\theta)$.\\
+\textbf{config:} \code{KL\_C=0.5}, \code{ENT\_C=0}, \code{EP\_LEN=150}, \code{LR=5e-5}, \code{BS=512}.\\
+\textbf{gate:} \emph{deployed-greedy} ($\arg\max$), antithetic seeds, $n{\ge}120$, 2p$+$4p; \textbf{keep
+the best snapshot, never the last.}
+\end{minipage}}
+\end{center}
+The KL anchor ($\beta{=}0.5$) is the RLHF KL-to-reference idea: it keeps the policy in the BC basin while
+the terminal reward $+$ value bootstrap carry the learning signal; \code{ENT\_C=0} removes the push toward
+the known passive/hoard equilibrium.
+
+\section{Deployed-greedy improves while the rollout metric lies}
+The generation (sampled, temperature 1) win-rate vs.\ \code{producer} \emph{falls} while the
+\emph{deployed} (argmax) policy \emph{rises} --- a direct confirmation of the team BC report's
+``rollout-metrics-mislead, keep-best'' lesson. We therefore gate the deployed policy on a periodic pool
+bench, never the rollout statistic.
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=13cm,height=4.8cm,xlabel={iteration},ylabel={win-rate},xmin=0,xmax=15,ymin=0,ymax=0.6,
+ grid=both,legend style={font=\small,at={(0.02,0.04)},anchor=south west},tick label style={font=\small},label style={font=\small}]
+\addplot[ok,thick,mark=*] coordinates {(0,0.281)(8,0.400)(10,0.525)(12,0.375)};
+\addlegendentry{deployed-greedy vs pcrux ($n{=}40$)}
+\addplot[bad,thick,mark=square] coordinates {(0,0.41)(4,0.24)(8,0.17)(12,0.14)(15,0.12)};
+\addlegendentry{GEN (sampled) vs producer}
+\addplot[warn,dashed] coordinates {(0,0.5)(15,0.5)}; \addlegendentry{pcrux bar}
+\end{axis}
+\end{tikzpicture}
+\captionof{figure}{Anchored SP from \code{it81} (fixed net). The deployed policy climbs vs.\ \code{pcrux}
+($0.28\!\to\!0.40$) even as the sampled-rollout metric collapses; the peak is mid-training ($\sim$it8--10).}
+\end{center}
+
 \section{The $n{=}40$ trap and the d256 ceiling}
-The deployed-greedy peak (\code{c1\_it10}) read $0.525$ vs \code{pcrux} at $n{=}40$ --- but the
-committed bar is $n{\ge}120$. At $n{=}140$ it is $\mathbf{0.364}$ (4p $0.236$): the $n{=}40$ value was
-small-sample noise (cf.\ the earlier $n{=}40\!\to\!0.675$ vs $n{=}120\!\to\!0.442$ trap). The $n{\ge}120$
-gate prevented a false submission.
+The deployed-greedy peak (\code{c1\_it10}) read $0.525$ vs.\ \code{pcrux} at $n{=}40$, but the committed
+bar is $n{\ge}120$. At $n{=}140$ it is $\mathbf{0.364}$ (4p $0.236$): the $n{=}40$ value was sampling
+noise. (We had hit the same trap before: $n{=}40\!\to\!0.675$ vs.\ $n{=}120\!\to\!0.442$.) The
+$n{\ge}120$ gate prevented a false submission. Both league configurations cap $\sim0.35$ vs.\ \code{pcrux}.
 
 \begin{table}[h]\centering\small
-\caption{Deployed-greedy vs \code{pcrux\_4pagg} (1328). Two league configs from the it81 (d256) base.}
+\caption{Deployed-greedy win-rate vs.\ \code{pcrux\_4pagg} (1328), from the it81 (d256) base. Two league
+configs; the deployed peak is mid-training and $n{=}40$ inflates it.}\label{tab:ceiling}
 \begin{tabular}{@{}l l c c l@{}}
 \toprule
-run & ckpt & WR ($n{=}40$) & WR ($n{\ge}120$) & verdict \\
+run & ckpt & WR ($n{=}40$) & WR ($n{=}140$) & verdict \\
 \midrule
-it81 base & it0 & 0.281 & --- & base \\
-c1 mix-league & it8 & 0.400 & --- & \\
-c1 mix-league & \textbf{it10} & \textbf{0.525} & \textbf{0.364} (n140) & $n{=}40$ noise; lose \\
-c1 mix-league & it12 & 0.375 & --- & past peak \\
-c3 pcrux-league & it8 & 0.500 & \textbf{0.336} (n140) & n=40 noise; lose \\
+\code{it81} base & it0 & 0.281 & --- & warm-start \\
+c1 (producer+penguin) & it6 & 0.350 & --- & climbing \\
+c1 (producer+penguin) & it8 & 0.400 & --- & climbing \\
+c1 (producer+penguin) & \textbf{it10} & \textbf{0.525} & \textbf{0.364} & $n{=}40$ noise; lose \\
+c1 (producer+penguin) & it12 & 0.375 & --- & past peak \\
+c3 (pcrux-in-league)  & it8 & 0.500 & \textbf{0.336} & $n{=}40$ noise; lose \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\noindent The base is the wall: \code{it81} is $\sim0.34$ vs \code{producer}, \code{pcrux}$>$\code{producer},
-so RL from this base saturates $\sim0.36$ vs \code{pcrux}. It is a \emph{base-strength} ceiling.
+\noindent\textbf{Why it caps:} \code{it81} is only $\sim0.34$ vs.\ \code{producer} and \code{pcrux} is
+stronger than \code{producer}; RL from this base saturates $\sim0.36$ vs.\ \code{pcrux}. It is a
+\emph{base-strength} ceiling, not a tuning gap.
 
-\section{Engineering notes}
-\begin{itemize}\setlength\itemsep{1pt}
-\item \textbf{OOM guard (local 3060, 5.67\,GiB):} one d256 RL run uses $\sim4.4$\,GiB; a second
-\code{dev=cuda} run OOMs. Run one on GPU, others \code{CUDA\_VISIBLE\_DEVICES=""} (CPU) --- the net is
-tiny and RL is CPU-sim-bound. (CPU train is $\sim700$\,s/iter though --- GPU $\sim150$--250\,s/iter.)
-\item \textbf{Peak is early ($\sim$it8--10) then declines} (penguin-specialist drift; value head collapses
-$v\to0.02$). Gate densely it4--it12, keep best.
-\item \textbf{vast:} the API key works; the failure was the image (official \code{pytorch/pytorch} is not
-ssh-ready) and host unavailability. Use a vast-ssh-ready cuda-12.4 image.
+\section{Cross-play of our deployable bots}
+Round-robin, 2p, real engine, $n{=}10$/ordered pair ($\sim$18\,min, 300 games). Row beats column.
+
+\begin{table}[h]\centering\small
+\caption{2p round-robin win-rate matrix among our deployable agents (row vs.\ column). Transitive (no
+rock--paper--scissors cycle). \emph{Caveat:} this is local h2h, not ladder Elo --- \code{rlres} tops the
+matrix yet laddered below \code{pcrux4p} (1328), so the ladder, not this table, selects the submit.}
+\label{tab:cross}
+\begin{tabular}{@{}l*{6}{c}c@{}}
+\toprule
+beats\,$\downarrow$\,/\,vs\,$\rightarrow$ & rl\_it81 & pcrux4p & pcrux\_v1 & producer & rlres & hsearch & \textbf{avg} \\
+\midrule
+rl\_it81  & ---  & 0.00 & 0.00 & 0.00 & 0.00 & 0.00 & \textbf{0.00} \\
+pcrux4p   & 1.00 & ---  & 0.40 & 0.40 & 0.50 & 0.60 & \textbf{0.58} \\
+pcrux\_v1 & 1.00 & 0.50 & ---  & 0.40 & 0.50 & 0.60 & \textbf{0.60} \\
+producer  & 1.00 & 0.50 & 0.50 & ---  & 0.50 & 0.60 & \textbf{0.62} \\
+\textbf{rlres} & 1.00 & 0.50 & 0.50 & 0.80 & ---  & 0.70 & \textbf{0.70} \\
+hsearch   & 1.00 & 0.60 & 0.70 & 0.10 & 0.50 & ---  & \textbf{0.58} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent\textbf{Ranking (avg WR vs.\ field):} \code{rlres} $0.70$ $>$ \code{producer} $0.62$ $>$
+\code{pcrux\_v1} $0.60$ $>$ \code{pcrux4p} $0.58$ $=$ \code{hsearch} $0.58$ $\gg$ \code{rl\_it81} $0.00$.
+The learned net loses everything to the strong tier --- not submit-worthy.
+\textbf{vs.\ top public} (field-WR vs.\ a 17-bot scraped pool, $\sim$800--1240 Elo): \code{rlres} $0.87$,
+\code{crux} $0.85$, \code{producer} $0.81$, \code{pcrux4p} $0.80$, \code{pcrux\_g4} $0.79$.
+
+\section{Engineering and infrastructure}
+\begin{itemize}[leftmargin=1.4em,itemsep=1pt]
+\item \textbf{OOM (local RTX 3060, 5.67\,GiB):} one d256 RL run uses $\sim4.4$\,GiB; a second
+\code{dev=cuda} run OOMs. Run one on GPU, extras on CPU (\code{CUDA\_VISIBLE\_DEVICES=""}) --- the net is
+tiny and RL is CPU-sim-bound; but CPU train is $\sim$700\,s/iter vs GPU $\sim$150--250\,s/iter.
+\item \textbf{Throughput:} \code{compute\_R} is $O(N^2)$ intercept solves per turn ($\sim$18\,ms/turn ---
+not the deployment bottleneck); the rollout speed limiter is the engine (port to the fast \code{sim.py},
+$\sim$29$\times$, or numba the solver loop).
+\item \textbf{vast.ai:} the API key works; the two failures were the image (official
+\code{pytorch/pytorch} is not ssh-ready) and host unavailability. Use a vast-ssh-ready cuda-12.4 image;
+keep the idle-stop watchdog running (a box auto-started and ran idle $\sim$\$2.3 before it was stopped).
 \end{itemize}
 
+\section{Provenance: what helped}
+\textbf{Branches (the substrate, essential):} \code{az\_train3} network $+$ \code{az\_pg5} PFSP loop
+(\code{main}/Ivan), \code{az\_relpos} features (\code{max/scrapers}), the entity-transformer BC base $+$
+fleet-threat features $+$ the HuggingFace $\ge1500$ corpus (\code{replikeit}, \code{velocycle/orbit-wars-episodes}).
+\textbf{Papers (the recipe, not the fix):} RLHF KL-to-reference (the anchor); PPO~\cite{ppo} $+$
+GAE~\cite{gae} (the loop); Shaw relative-position~\cite{shaw} (the bias). \textbf{The team's own BC report}
+supplied the decisive ``gate-deployed, keep-best'' lesson. The actual unlock this session was
+\emph{debugging} (the three-bug fix) and the rigorous $n{\ge}120$ gate, not any single paper.
+
 \section{Conclusion}
-\textbf{Win:} the relpos RL pipeline is fixed (3 bugs) and verified numerically identical to
-\code{az\_train3} --- this unblocks the whole team's relpos stack. \textbf{Result:} our d256 base RL'd
-caps $\sim0.36$ vs \code{pcrux} (robust $n$), below the bar --- not a submission. \textbf{Ship:}
-\code{pcrux\_4pagg} (1328, floor). \textbf{Gold path:} RL the \emph{d384} base (R2's, $0.65$ vs
-\code{producer}) with this fixed pipeline, gate deployed-greedy $n{\ge}120$, keep best.
+\textbf{Win:} the relpos RL pipeline is fixed and verified identical to \code{az\_train3} --- this
+unblocks the whole team's relpos RL. \textbf{Result:} the d256 base RL'd caps $\sim0.35$ vs.\ \code{pcrux}
+at $n{\ge}120$ --- below the bar, not a submission. \textbf{Ship:} the heuristic-search floor
+(\code{pcrux\_4pagg} 1328, or the team pair \{\code{pcrux\_v1}, \code{hsearch}\}). \textbf{Gold path:} run
+this exact recipe on the \emph{d384} base ($\sim$0.65 vs.\ \code{producer}, $\gg$ our 0.34), gate
+deployed-greedy $n{\ge}120$, keep best --- recipe in \code{D384\_RL\_LAUNCH.md}.
+
+\begin{thebibliography}{9}\small
+\bibitem{ppo} J.~Schulman et al. \emph{Proximal Policy Optimization Algorithms}. arXiv:1707.06347, 2017.
+\bibitem{gae} J.~Schulman et al. \emph{High-Dimensional Continuous Control Using GAE}. arXiv:1506.02438, 2015.
+\bibitem{shaw} P.~Shaw, J.~Uszkoreit, A.~Vaswani. \emph{Self-Attention with Relative Position Representations}. NAACL, 2018.
+\end{thebibliography}
 \end{document}
