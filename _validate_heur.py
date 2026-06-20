@@ -69,7 +69,7 @@ for key, want in targets.items():
     print(f"  {key}: {n} launches, all land on planet {want} -> "
           f"{[[m[0], round(m[1],2), m[2]] for m in plan]}")
 # also confirm default-OFF leaves the shipped candidate set unchanged
-assert H.EXTRA_KEYS == ["synccap", "leaderbash", "cometgrab"]
+assert H.EXTRA_KEYS == ["synccap", "leaderbash", "cometgrab", "snipe", "finishweak"]
 
 print("=== (C) live sim: spar_blitz vs spar_swarm, 40 ticks ===")
 import sim as SIM
@@ -86,4 +86,48 @@ for t in range(40):
     SIM.step(gstate, [a0, a1], 2)
 sc = SIM.score(gstate, 2)
 print(f"  survived 40 ticks crash-free. planets={len(gstate['planets'])} fleets={len(gstate['fleets'])} score={sc}")
+print("=== (D) new teacher candidates: finishweak / top-2 gate / snipe ===")
+os.environ["HS_EXTRA_STRIKES"] = "1"
+
+
+def _mkstate(pl, fl):
+    o = dict(OBS); o["planets"] = [list(p) for p in pl]; o["fleets"] = [list(f) for f in fl]
+    o["comet_planet_ids"] = []; o["comets"] = []
+    s = H.S.state_from_obs(o); s["_me"] = 0
+    return s
+
+
+def _aim_fleet(fid, owner, fx, fy, tgt, ships):
+    si = OB.solve_intercept(fx, fy, tgt, ships, AV)
+    assert si is not None, "test fleet lane blocked"
+    return [fid, owner, fx, fy, si[0], 0, ships]
+
+
+# finishweak: owner1 weak(8) vs owner2 strong(90) -> must target weakest owner1's planet (id 1)
+fw_pl = [[0, 0, 20.0, 40.0, 2.0, 60, 3], [1, 1, 25.0, 62.0, 2.0, 8, 1], [2, 2, 38.0, 30.0, 2.0, 90, 5]]
+fw = H._make_plan("finishweak", [[0, 0.0, 5]], _mkstate(fw_pl, []))
+n = check_moves(fw, fw_pl, 0, "finishweak", want_target=1)
+print(f"  finishweak -> {n} launches on weakest owner's planet 1: {[[m[0],round(m[1],2),m[2]] for m in fw]}")
+assert n >= 1
+
+# top-2 gate: richest-prod enemy p1 double-contested by owners 2 & 3 -> synccap must AVOID p1
+t2_pl = [[0, 0, 20.0, 40.0, 2.0, 80, 3], [1, 1, 30.0, 70.0, 2.0, 20, 5], [2, 1, 35.0, 25.0, 2.0, 15, 2]]
+t2_fl = [_aim_fleet(10, 2, 28.0, 66.0, t2_pl[1], 12), _aim_fleet(11, 3, 33.0, 73.0, t2_pl[1], 12)]
+t2_st = _mkstate(t2_pl, t2_fl)
+by, _e = H._incoming(t2_st["planets"], t2_st["fleets"], AV)
+print(f"  incoming to p1: {by.get(1)}  third_force(p1)={H._third_force(1, by, 0)}")
+assert H._third_force(1, by, 0), "p1 should be a 3rd-force trap"
+sc = H._make_plan("synccap", [[0, 0.0, 5]], t2_st)
+pm = {p[0]: p for p in t2_pl}
+hit_p1 = any(OB.first_collision(pm[m[0]], m[1], m[2], t2_pl, AV)[1] == 1 for m in sc)
+print(f"  synccap under double-contest -> {[[m[0],round(m[1],2),m[2]] for m in sc]} (hits p1={hit_p1})")
+assert not hit_p1, "synccap must avoid the 3rd-force-trap planet p1"
+
+# snipe: enemy 25-ship fleet flips neutral p1(5); our big source arrives AFTER -> legal snipe
+sn_pl = [[0, 0, 18.0, 45.0, 2.0, 90, 3], [1, -1, 30.0, 75.0, 2.0, 5, 2], [2, 1, 42.0, 80.0, 2.0, 40, 3]]
+sn = H._make_plan("snipe", [[0, 0.0, 5]], _mkstate(sn_pl, [_aim_fleet(20, 1, 36.0, 77.0, sn_pl[1], 25)]))
+n_sn = check_moves(sn, sn_pl, 0, "snipe")
+print(f"  snipe -> {n_sn} legal launches: {[[m[0],round(m[1],2),m[2]] for m in sn]}")
+assert n_sn >= 1
+
 print("\nALL CHECKS PASSED")

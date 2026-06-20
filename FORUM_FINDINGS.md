@@ -32,14 +32,18 @@ matches our config-knob-dead / offline-anti-correlation law).
    Direct endorsement of lever-3 (ships_needed-at-arrival / surplus / holdability). Penalize overshoot AND
    undershoot, not just rank by value.
 
-## New-candidate BACKLOG (high-value, not yet built)
-- **SNIPE** (Planet Wars canon, high-confidence): arrive 1 turn AFTER an enemy/neutral capture completes,
-  sized to defender_surplus+1. The single most-endorsed new strike type. Add to the teacher grammar.
-- **weakest-enemy / finish-weak** (4p): bias targets toward the lowest-total-ships opponent (~1.5x) + drive
-  to elimination. Aligns with our t60 "don't fall behind" 4p leak.
-- **top-2 gate** on all strike candidates (drop sends that arrive as the 3rd force = erased).
+## New-candidate BACKLOG
+BUILT (in hsearch teacher EXTRA_KEYS, HS_EXTRA_STRIKES=1; validated in `_validate_heur.py`):
+- **SNIPE** ✅ — land AFTER a detected enemy flip (our eta > enemy eta +1), sized to the depleted
+  post-capture garrison via `need_override`. The most-endorsed Planet-Wars-canon strike type.
+- **finishweak** ✅ — concentrate on the lowest-total-ships opponent; target ALL their planets when
+  total < 110 (elimination), else their richest-prod planet. Hits the t60 "don't fall behind" 4p leak.
+- **top-2 gate** ✅ — `_third_force()` drops any synccap/leaderbash target already attacked by >=2 other
+  owners (our fleet would be the erased 3rd, #1047). `_incoming()` returns (by, eta) for this + snipe.
+NOT YET BUILT:
 - **knapsack opening (FastExpand)** for the 4p opening: pick the SET of first neutrals by value-vs-budget,
-  not greedy one-at-a-time; the first comet wave (t=50) lands in the t60 danger window.
+  not greedy one-at-a-time; the first comet wave (t=50) lands in the t60 danger window. (Producer-level
+  opening change, larger surgery — left for a dedicated pass.)
 
 ## RL-input / league (confirms our levers)
 - Opponent-pool mix ~70% current / 30% checkpoint-pool + ε≈0.2 uniformly-random episodes; judge on a FIXED
