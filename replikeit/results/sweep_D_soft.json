@@ -1,0 +1,116 @@
+[
+  {
+    "name": "p4_b5ms8",
+    "composite": 0.851,
+    "secs": 280.9,
+    "wr2p": 0.84375,
+    "place4p": 0.8583333333333333,
+    "crashes": 0,
+    "by_opp": {
+      "kuni05_1240": 0.75,
+      "roman": 1.0,
+      "roman_strong": 0.75,
+      "suneet": 1.0,
+      "vickimar": 1.0,
+      "safar1": 1.0,
+      "penguin": 0.75,
+      "shuming": 0.5
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "p4_b6ms8",
+    "composite": 0.851,
+    "secs": 259.4,
+    "wr2p": 0.84375,
+    "place4p": 0.8583333333333333,
+    "crashes": 0,
+    "by_opp": {
+      "kuni05_1240": 0.75,
+      "roman": 1.0,
+      "roman_strong": 0.75,
+      "suneet": 1.0,
+      "vickimar": 1.0,
+      "safar1": 1.0,
+      "penguin": 0.75,
+      "shuming": 0.5
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "p4_b5",
+    "composite": 0.8483,
+    "secs": 282.0,
+    "wr2p": 0.84375,
+    "place4p": 0.8527777777777777,
+    "crashes": 0,
+    "by_opp": {
+      "kuni05_1240": 0.75,
+      "roman": 1.0,
+      "roman_strong": 0.75,
+      "suneet": 1.0,
+      "vickimar": 1.0,
+      "safar1": 1.0,
+      "penguin": 0.75,
+      "shuming": 0.5
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "v0",
+    "composite": 0.8441,
+    "secs": 274.9,
+    "wr2p": 0.84375,
+    "place4p": 0.8444444444444444,
+    "crashes": 0,
+    "by_opp": {
+      "kuni05_1240": 0.75,
+      "roman": 1.0,
+      "roman_strong": 0.75,
+      "suneet": 1.0,
+      "vickimar": 1.0,
+      "safar1": 1.0,
+      "penguin": 0.75,
+      "shuming": 0.5
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "p4_ms8",
+    "composite": 0.8413,
+    "secs": 269.3,
+    "wr2p": 0.84375,
+    "place4p": 0.8388888888888889,
+    "crashes": 0,
+    "by_opp": {
+      "kuni05_1240": 0.75,
+      "roman": 1.0,
+      "roman_strong": 0.75,
+      "suneet": 1.0,
+      "vickimar": 1.0,
+      "safar1": 1.0,
+      "penguin": 0.75,
+      "shuming": 0.5
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "p4_ms10",
+    "composite": 0.8413,
+    "secs": 129.9,
+    "wr2p": 0.84375,
+    "place4p": 0.8388888888888889,
+    "crashes": 0,
+    "by_opp": {
+      "kuni05_1240": 0.75,
+      "roman": 1.0,
+      "roman_strong": 0.75,
+      "suneet": 1.0,
+      "vickimar": 1.0,
+      "safar1": 1.0,
+      "penguin": 0.75,
+      "shuming": 0.5
+    },
+    "stderr_tail": []
+  }
+]

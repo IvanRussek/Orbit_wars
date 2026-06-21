@@ -1,0 +1,57 @@
+A	beta6	0.9054	0.921875	0.8888888888888888	0	{"kuni05_1240": 0.75, "roman": 1.0, "roman_strong": 0.75, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 1.0, "shuming": 0.875}
+A	roi25	0.8698	0.90625	0.8333333333333334	0	{"kuni05_1240": 0.75, "roman": 1.0, "roman_strong": 0.875, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 1.0, "shuming": 0.625}
+A	minship8	0.8611	0.875	0.8472222222222222	0	{"kuni05_1240": 0.625, "roman": 1.0, "roman_strong": 0.625, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.875, "shuming": 0.875}
+A	off16	0.8542	0.875	0.8333333333333334	0	{"kuni05_1240": 0.625, "roman": 1.0, "roman_strong": 0.625, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.875, "shuming": 0.875}
+A	beta4	0.8533	0.859375	0.8472222222222222	0	{"kuni05_1240": 0.5, "roman": 1.0, "roman_strong": 0.625, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 1.0, "shuming": 0.75}
+A	v0	0.8385	0.84375	0.8333333333333334	0	{"kuni05_1240": 0.625, "roman": 1.0, "roman_strong": 0.625, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.875, "shuming": 0.625}
+A	waves3	0.8385	0.84375	0.8333333333333334	0	{"kuni05_1240": 0.625, "roman": 1.0, "roman_strong": 0.625, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.875, "shuming": 0.625}
+A	roi10	0.8385	0.84375	0.8333333333333334	0	{"kuni05_1240": 0.625, "roman": 1.0, "roman_strong": 0.625, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.875, "shuming": 0.625}
+A	hoard	0.8385	0.84375	0.8333333333333334	0	{"kuni05_1240": 0.625, "roman": 1.0, "roman_strong": 0.625, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.875, "shuming": 0.625}
+A	minship12	0.8325	0.859375	0.8055555555555555	0	{"kuni05_1240": 0.625, "roman": 1.0, "roman_strong": 0.75, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.875, "shuming": 0.625}
+A	waves2	0.8229	0.8125	0.8333333333333334	0	{"kuni05_1240": 0.625, "roman": 1.0, "roman_strong": 0.5, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.875, "shuming": 0.5}
+A	off8	0.8151	0.796875	0.8333333333333334	0	{"kuni05_1240": 0.5, "roman": 1.0, "roman_strong": 0.5, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.875, "shuming": 0.5}
+A	hz24	0.8073	0.78125	0.8333333333333334	0	{"kuni05_1240": 0.375, "roman": 1.0, "roman_strong": 0.5, "suneet": 1.0, "vickimar": 1.0, "safar1": 0.875, "penguin": 0.875, "shuming": 0.625}
+A	p4res25	0.7969	0.84375	0.75	0	{"kuni05_1240": 0.625, "roman": 1.0, "roman_strong": 0.625, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.875, "shuming": 0.625}
+A	p4res40	0.7830	0.84375	0.7222222222222222	0	{"kuni05_1240": 0.625, "roman": 1.0, "roman_strong": 0.625, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.875, "shuming": 0.625}
+B	b6_ms8	0.8875	0.875	0.9	0	{"kuni05_1240": 0.8, "roman": 1.0, "roman_strong": 0.5, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.9, "shuming": 0.8}
+B	b6_roi25	0.8833	0.9	0.8666666666666667	0	{"kuni05_1240": 0.9, "roman": 1.0, "roman_strong": 0.8, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 1.0, "shuming": 0.5}
+B	beta5	0.8826	0.8875	0.8777777777777778	0	{"kuni05_1240": 0.7, "roman": 1.0, "roman_strong": 0.8, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.9, "shuming": 0.7}
+B	b6_roi25_off16	0.8764	0.875	0.8777777777777778	0	{"kuni05_1240": 0.8, "roman": 1.0, "roman_strong": 0.7, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 1.0, "shuming": 0.5}
+B	beta7	0.8757	0.8625	0.888888888888889	0	{"kuni05_1240": 0.8, "roman": 1.0, "roman_strong": 0.7, "suneet": 1.0, "vickimar": 0.9, "safar1": 1.0, "penguin": 0.9, "shuming": 0.6}
+B	sink	0.8743	0.8375	0.9111111111111111	0	{"kuni05_1240": 0.8, "roman": 1.0, "roman_strong": 0.4, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.9, "shuming": 0.6}
+B	b8_roi25_off16	0.8639	0.85	0.8777777777777778	0	{"kuni05_1240": 0.8, "roman": 1.0, "roman_strong": 0.5, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.9, "shuming": 0.6}
+B	b6_off16	0.8632	0.8375	0.888888888888889	0	{"kuni05_1240": 0.5, "roman": 1.0, "roman_strong": 0.6, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.9, "shuming": 0.7}
+B	roi3	0.8625	0.925	0.8	0	{"kuni05_1240": 0.9, "roman": 1.0, "roman_strong": 0.8, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 1.0, "shuming": 0.7}
+B	beta8	0.8521	0.8375	0.8666666666666667	0	{"kuni05_1240": 0.6, "roman": 1.0, "roman_strong": 0.7, "suneet": 1.0, "vickimar": 0.9, "safar1": 1.0, "penguin": 0.8, "shuming": 0.7}
+B	b8_roi25	0.8514	0.825	0.8777777777777778	0	{"kuni05_1240": 0.8, "roman": 1.0, "roman_strong": 0.5, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.8, "shuming": 0.5}
+B	v0	0.8410	0.8375	0.8444444444444444	0	{"kuni05_1240": 0.5, "roman": 1.0, "roman_strong": 0.7, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.9, "shuming": 0.6}
+B	b_2p8_4p10	0.8410	0.8375	0.8444444444444444	0	{"kuni05_1240": 0.6, "roman": 1.0, "roman_strong": 0.7, "suneet": 1.0, "vickimar": 0.9, "safar1": 1.0, "penguin": 0.8, "shuming": 0.7}
+B	beta10	0.8222	0.8	0.8444444444444444	0	{"kuni05_1240": 0.6, "roman": 1.0, "roman_strong": 0.5, "suneet": 1.0, "vickimar": 0.9, "safar1": 1.0, "penguin": 0.9, "shuming": 0.5}
+B	beta14	0.8208	0.775	0.8666666666666667	0	{"kuni05_1240": 0.6, "roman": 1.0, "roman_strong": 0.3, "suneet": 1.0, "vickimar": 0.9, "safar1": 1.0, "penguin": 0.8, "shuming": 0.6}
+C	b5_ms8	0.8672	0.859375	0.875	0	{"kuni05_1240": 0.6666666666666666, "roman": 1.0, "roman_strong": 0.5, "suneet": 1.0, "vickimar": 1.0, "safar1": 0.9583333333333334, "penguin": 0.9583333333333334, "shuming": 0.7916666666666666}
+C	beta5	0.8646	0.859375	0.8697916666666666	0	{"kuni05_1240": 0.625, "roman": 1.0, "roman_strong": 0.5416666666666666, "suneet": 1.0, "vickimar": 1.0, "safar1": 0.9583333333333334, "penguin": 0.9583333333333334, "shuming": 0.7916666666666666}
+C	b6_ms8	0.8620	0.8541666666666666	0.8697916666666666	0	{"kuni05_1240": 0.75, "roman": 1.0, "roman_strong": 0.4583333333333333, "suneet": 1.0, "vickimar": 1.0, "safar1": 0.9583333333333334, "penguin": 0.9583333333333334, "shuming": 0.7083333333333334}
+C	b6_roi25_ms8	0.8568	0.8229166666666666	0.890625	0	{"kuni05_1240": 0.7083333333333334, "roman": 1.0, "roman_strong": 0.2916666666666667, "suneet": 1.0, "vickimar": 1.0, "safar1": 0.9583333333333334, "penguin": 0.9583333333333334, "shuming": 0.6666666666666666}
+C	sink	0.8568	0.828125	0.8854166666666666	0	{"kuni05_1240": 0.6666666666666666, "roman": 1.0, "roman_strong": 0.375, "suneet": 1.0, "vickimar": 1.0, "safar1": 0.9583333333333334, "penguin": 0.9583333333333334, "shuming": 0.6666666666666666}
+C	v0	0.8516	0.8541666666666666	0.8489583333333334	0	{"kuni05_1240": 0.625, "roman": 1.0, "roman_strong": 0.5416666666666666, "suneet": 1.0, "vickimar": 1.0, "safar1": 0.9583333333333334, "penguin": 0.9583333333333334, "shuming": 0.75}
+C	b6_roi25	0.8516	0.8385416666666666	0.8645833333333334	0	{"kuni05_1240": 0.7083333333333334, "roman": 1.0, "roman_strong": 0.4583333333333333, "suneet": 1.0, "vickimar": 1.0, "safar1": 0.9583333333333334, "penguin": 1.0, "shuming": 0.5833333333333334}
+C	beta6	0.8490	0.8385416666666666	0.859375	0	{"kuni05_1240": 0.6666666666666666, "roman": 1.0, "roman_strong": 0.4583333333333333, "suneet": 1.0, "vickimar": 1.0, "safar1": 0.9583333333333334, "penguin": 0.9583333333333334, "shuming": 0.6666666666666666}
+C	beta7	0.8385	0.8177083333333334	0.859375	0	{"kuni05_1240": 0.6666666666666666, "roman": 1.0, "roman_strong": 0.4166666666666667, "suneet": 1.0, "vickimar": 0.9583333333333334, "safar1": 0.9166666666666666, "penguin": 0.9583333333333334, "shuming": 0.625}
+hard	v0	0.7806	0.75	0.8111111111111111	0	{"jake_hand.py": 1.0, "kuni05_1240": 0.6428571428571429, "roman_strong": 0.6071428571428571}
+hard	sink	0.7770	0.7261904761904762	0.8277777777777777	0	{"jake_hand.py": 1.0, "kuni05_1240": 0.75, "roman_strong": 0.42857142857142855}
+hard	b6_ms8	0.7742	0.7261904761904762	0.8222222222222223	0	{"jake_hand.py": 1.0, "kuni05_1240": 0.6785714285714286, "roman_strong": 0.5}
+hard	beta5	0.7663	0.7380952380952381	0.7944444444444444	0	{"jake_hand.py": 1.0, "kuni05_1240": 0.6071428571428571, "roman_strong": 0.6071428571428571}
+hard	b6_roi25	0.7623	0.7023809523809523	0.8222222222222223	0	{"jake_hand.py": 1.0, "kuni05_1240": 0.6071428571428571, "roman_strong": 0.5}
+hard	beta6	0.7587	0.6785714285714286	0.8388888888888889	0	{"jake_hand.py": 1.0, "kuni05_1240": 0.5714285714285714, "roman_strong": 0.4642857142857143}
+D_soft	p4_b5ms8	0.8510	0.84375	0.8583333333333333	0	{"kuni05_1240": 0.75, "roman": 1.0, "roman_strong": 0.75, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.75, "shuming": 0.5}
+D_soft	p4_b6ms8	0.8510	0.84375	0.8583333333333333	0	{"kuni05_1240": 0.75, "roman": 1.0, "roman_strong": 0.75, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.75, "shuming": 0.5}
+D_soft	p4_b5	0.8483	0.84375	0.8527777777777777	0	{"kuni05_1240": 0.75, "roman": 1.0, "roman_strong": 0.75, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.75, "shuming": 0.5}
+D_soft	v0	0.8441	0.84375	0.8444444444444444	0	{"kuni05_1240": 0.75, "roman": 1.0, "roman_strong": 0.75, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.75, "shuming": 0.5}
+D_soft	p4_ms8	0.8413	0.84375	0.8388888888888889	0	{"kuni05_1240": 0.75, "roman": 1.0, "roman_strong": 0.75, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.75, "shuming": 0.5}
+D_soft	p4_ms10	0.8413	0.84375	0.8388888888888889	0	{"kuni05_1240": 0.75, "roman": 1.0, "roman_strong": 0.75, "suneet": 1.0, "vickimar": 1.0, "safar1": 1.0, "penguin": 0.75, "shuming": 0.5}
+D_hard	v0	0.7514	0.6666666666666666	0.836111111111111	0	{"jake_hand.py": 1.0, "kuni05_1240": 0.25, "roman_strong": 0.75}
+D_hard	p4_ms10	0.7514	0.6666666666666666	0.836111111111111	0	{"jake_hand.py": 1.0, "kuni05_1240": 0.25, "roman_strong": 0.75}
+D_hard	p4_ms8	0.7500	0.6666666666666666	0.8333333333333334	0	{"jake_hand.py": 1.0, "kuni05_1240": 0.25, "roman_strong": 0.75}
+D_hard	p4_b5ms8	0.7431	0.6666666666666666	0.8194444444444444	0	{"jake_hand.py": 1.0, "kuni05_1240": 0.25, "roman_strong": 0.75}
+D_hard	p4_b6ms8	0.7431	0.6666666666666666	0.8194444444444444	0	{"jake_hand.py": 1.0, "kuni05_1240": 0.25, "roman_strong": 0.75}
+D_hard	p4_b5	0.7403	0.6666666666666666	0.8138888888888889	0	{"jake_hand.py": 1.0, "kuni05_1240": 0.25, "roman_strong": 0.75}

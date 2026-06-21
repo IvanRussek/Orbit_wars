@@ -1,0 +1,86 @@
+[
+  {
+    "name": "v0",
+    "composite": 0.7514,
+    "secs": 253.9,
+    "wr2p": 0.6666666666666666,
+    "place4p": 0.836111111111111,
+    "crashes": 0,
+    "by_opp": {
+      "jake_hand.py": 1.0,
+      "kuni05_1240": 0.25,
+      "roman_strong": 0.75
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "p4_ms10",
+    "composite": 0.7514,
+    "secs": 106.9,
+    "wr2p": 0.6666666666666666,
+    "place4p": 0.836111111111111,
+    "crashes": 0,
+    "by_opp": {
+      "jake_hand.py": 1.0,
+      "kuni05_1240": 0.25,
+      "roman_strong": 0.75
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "p4_ms8",
+    "composite": 0.75,
+    "secs": 228.5,
+    "wr2p": 0.6666666666666666,
+    "place4p": 0.8333333333333334,
+    "crashes": 0,
+    "by_opp": {
+      "jake_hand.py": 1.0,
+      "kuni05_1240": 0.25,
+      "roman_strong": 0.75
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "p4_b5ms8",
+    "composite": 0.7431,
+    "secs": 208.4,
+    "wr2p": 0.6666666666666666,
+    "place4p": 0.8194444444444444,
+    "crashes": 0,
+    "by_opp": {
+      "jake_hand.py": 1.0,
+      "kuni05_1240": 0.25,
+      "roman_strong": 0.75
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "p4_b6ms8",
+    "composite": 0.7431,
+    "secs": 217.6,
+    "wr2p": 0.6666666666666666,
+    "place4p": 0.8194444444444444,
+    "crashes": 0,
+    "by_opp": {
+      "jake_hand.py": 1.0,
+      "kuni05_1240": 0.25,
+      "roman_strong": 0.75
+    },
+    "stderr_tail": []
+  },
+  {
+    "name": "p4_b5",
+    "composite": 0.7403,
+    "secs": 263.8,
+    "wr2p": 0.6666666666666666,
+    "place4p": 0.8138888888888889,
+    "crashes": 0,
+    "by_opp": {
+      "jake_hand.py": 1.0,
+      "kuni05_1240": 0.25,
+      "roman_strong": 0.75
+    },
+    "stderr_tail": []
+  }
+]

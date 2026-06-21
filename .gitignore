@@ -41,3 +41,5 @@ vladkoch_research/arXiv-2301.01609v2/
 *.lot
 *.out
 *.toc
+replikeit/tmp/
+replikeit/results/sv/bench_*.json

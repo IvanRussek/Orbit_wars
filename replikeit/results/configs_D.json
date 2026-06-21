@@ -1,0 +1,8 @@
+[
+  {"name": "v0"},
+  {"name": "p4_b5",    "KNOBS_4P": {"reinforce_size_beta": 5.0}},
+  {"name": "p4_ms8",   "KNOBS_4P": {"min_ships_to_launch": 8.0}},
+  {"name": "p4_b5ms8", "KNOBS_4P": {"reinforce_size_beta": 5.0, "min_ships_to_launch": 8.0}},
+  {"name": "p4_b6ms8", "KNOBS_4P": {"reinforce_size_beta": 6.0, "min_ships_to_launch": 8.0}},
+  {"name": "p4_ms10",  "KNOBS_4P": {"min_ships_to_launch": 10.0}}
+]

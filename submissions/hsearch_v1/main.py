@@ -50,6 +50,17 @@ STRIKE_KEYS = ["strike1", "strike2", "strike3", "estream"]   # Jake concentratio
 NKEYS = 3                # full-depth REORDER candidates per turn
 POL_M = 8                # strong-policy SAMPLES per turn (sparse-strike sets crux can't express)
 STREAM_RESERVE = 0.15    # estream keeps this frac of garrison on source (less suicidal than full strike)
+# --- EXTRA strike candidates for the UNBOUNDED TEACHER role (default OFF = the shipped floor
+# stays byte-identical). Set HS_EXTRA_STRIKES=1 when running hsearch as the anchored-SP RL
+# teacher so the search proposes richer concentration plans the producer/base never generates:
+#   synccap    = minimum-winning consolidation onto the richest-production enemy (cheapest
+#                WINNING force = enemy_at_arrival+1, fanned from the nearest sources)
+#   leaderbash = full concentration onto the LARGEST enemy garrison (anti-snowball / leader-suppress)
+#   cometgrab  = capture a comet planet reachable BEFORE it expires (comet-life aware)
+# Stronger/odder candidates -> stronger distilled labels; the value-led rollout + CRUX_MARGIN
+# guard still decide whether any candidate is actually committed, so this cannot regress play.
+EXTRA_STRIKES = os.environ.get("HS_EXTRA_STRIKES", "0") == "1"
+EXTRA_KEYS = ["synccap", "leaderbash", "cometgrab", "snipe", "finishweak"]
 # --- BULLETPROOF TIMING (Kaggle enforces actTimeout=1s + 60s overage pool) ---
 OVERAGE_FLOOR = 12.0    # was 30 -- keep >=12s reserve; spend the rest as a forward base (never exhaust)
 PER_TURN_CAP = 3.5      # HARD wall-clock cap per crux turn (deadline checked every rollout tick)
@@ -168,8 +179,78 @@ def _candidates(planets, me, mode):
     return nonown
 
 
+def _comet_life(state):
+    """{planet_id: remaining ticks on its comet path}. Mirrors _cruxsim expiry
+    (idx >= len(path) -> expired)."""
+    out = {}
+    for g in state.get("comets", []) or []:
+        idx = g.get("path_index", 0)
+        paths = g.get("paths", [])
+        for i, pid in enumerate(g.get("planet_ids", [])):
+            if i < len(paths):
+                out[pid] = max(0, len(paths[i]) - idx)
+    return out
+
+
+def _incoming(planets, fleets, av):
+    """(by, eta): by[pid][owner]=incoming ships, eta[pid][owner]=soonest arrival tick, from
+    in-flight fleets. Powers the top-2-attacker gate (#1047: a 3rd attacker is erased) + snipe."""
+    by, eta = {}, {}
+    for f in (fleets or []):
+        if len(f) < 7 or int(f[0]) < 0:
+            continue
+        owner, fx, fy, ang, fsh = int(f[1]), float(f[2]), float(f[3]), float(f[4]), float(f[6])
+        if fsh < 1:
+            continue
+        try:
+            kind, hid, tick = OB.first_collision([-1, owner, fx, fy, 0.0, fsh, 0], ang, fsh, planets, av)
+        except Exception:
+            continue
+        if kind == "planet":
+            hid = int(hid)
+            by.setdefault(hid, {})[owner] = by.setdefault(hid, {}).get(owner, 0.0) + fsh
+            e = eta.setdefault(hid, {}); e[owner] = min(e.get(owner, 1e9), tick)
+    return by, eta
+
+
+def _third_force(tgt_id, by, me):
+    """True if >=2 OTHER owners are already attacking tgt -> our fleet would be the erased 3rd."""
+    return sum(1 for o, s in by.get(int(tgt_id), {}).items() if o != me and s > 0) >= 2
+
+
+def _minwin(planets, me, av, tgt, srcs, full=False, reserve=0.0, need_override=None):
+    """Concentrate force from `srcs` onto `tgt`: minimum-winning (ships_needed at the nearest
+    source's ETA, or `need_override` if given, filled across sources) or full-drain. Every launch
+    is re-aimed and validated by first_collision (via _reaim) so it actually lands on tgt."""
+    out = []
+    need = None
+    for src in srcs:
+        if src[0] == tgt[0] or src[5] <= 1:
+            continue
+        si = OB.solve_intercept(src[2], src[3], tgt, src[5], av)
+        if si is None:
+            continue
+        if full:
+            ships = int(src[5] * (1.0 - reserve))
+        else:
+            if need is None:
+                need = int(need_override) if need_override is not None else OB.ships_needed(tgt, si[1], me)
+            ships = min(int(src[5]) - 1, need)
+        if ships <= 0:
+            continue
+        na = _reaim(src, ships, tgt, av, planets)
+        if na is not None:
+            out.append([src[0], na, ships])
+            if not full and need is not None:
+                need -= ships
+                if need <= 0:
+                    break
+    return out
+
+
 def _make_plan(key, base_moves, state):
     planets = state["planets"]; av = state["angular_velocity"]; me = state.get("_me", 0)
+    fleets = state.get("fleets", []) or []
     pmap = {p[0]: p for p in planets}
     if key == "base":
         return [list(m) for m in base_moves]
@@ -208,6 +289,106 @@ def _make_plan(key, base_moves, state):
             na = _reaim(src, ships, tgt, av, planets)
             if na is not None:
                 out.append([src[0], na, ships])
+        return out if out else [list(m) for m in base_moves]
+    if key == "synccap":          # minimum-winning consolidation on richest-prod enemy
+        enemy = [p for p in planets if p[1] >= 0 and p[1] != me]
+        mine = [p for p in planets if p[1] == me and p[5] > 1]
+        if not enemy or not mine:
+            return [list(m) for m in base_moves]
+        by, _eta = _incoming(planets, fleets, av)             # top-2 gate (#1047: 3rd attacker erased)
+        elig = [p for p in sorted(enemy, key=lambda p: -p[6]) if not _third_force(p[0], by, me)]
+        if not elig:
+            return [list(m) for m in base_moves]
+        tgt = elig[0]
+        srcs = sorted(mine, key=lambda p: math.hypot(p[2] - tgt[2], p[3] - tgt[3]))
+        out = _minwin(planets, me, av, tgt, srcs, full=False)
+        return out if out else [list(m) for m in base_moves]
+    if key == "leaderbash":       # full concentration on the LARGEST enemy garrison (leader)
+        enemy = [p for p in planets if p[1] >= 0 and p[1] != me]
+        mine = [p for p in planets if p[1] == me and p[5] > 1]
+        if not enemy or not mine:
+            return [list(m) for m in base_moves]
+        by, _eta = _incoming(planets, fleets, av)             # top-2 gate
+        elig = [p for p in sorted(enemy, key=lambda p: -p[5]) if not _third_force(p[0], by, me)]
+        if not elig:
+            return [list(m) for m in base_moves]
+        tgt = elig[0]
+        srcs = sorted(mine, key=lambda p: -p[5])[:3]
+        out = _minwin(planets, me, av, tgt, srcs, full=True)
+        return out if out else [list(m) for m in base_moves]
+    if key == "cometgrab":        # capture a comet planet reachable BEFORE it expires
+        cids = set(state.get("comet_planet_ids", []) or [])
+        mine = [p for p in planets if p[1] == me and p[5] > 1]
+        cand_c = [p for p in planets if p[0] in cids and p[1] != me]
+        if not cids or not mine or not cand_c:
+            return [list(m) for m in base_moves]
+        life = _comet_life(state)
+        best = None
+        for t in cand_c:
+            src = min(mine, key=lambda p: math.hypot(p[2] - t[2], p[3] - t[3]))
+            si = OB.solve_intercept(src[2], src[3], t, src[5], av)
+            if si is None:
+                continue
+            # #1047 "black hole": a fleet ARRIVING the turn a comet expires is DELETED (zero
+            # damage, garrison untouched). Require arriving >=1 turn early (off-by-one + the
+            # comet/planet step-default desync) -> never propose a self-destructive grab.
+            if si[1] + 1.0 < life.get(t[0], 1e9) and (best is None or si[1] < best[1]):
+                best = (t, si[1])
+        if best is None:
+            return [list(m) for m in base_moves]
+        tgt = best[0]
+        srcs = sorted(mine, key=lambda p: math.hypot(p[2] - tgt[2], p[3] - tgt[3]))
+        out = _minwin(planets, me, av, tgt, srcs, full=False)
+        return out if out else [list(m) for m in base_moves]
+    if key == "snipe":            # land AFTER an enemy flip, hit the depleted just-captured planet
+        mine = [p for p in planets if p[1] == me and p[5] > 1]
+        if not mine:
+            return [list(m) for m in base_moves]
+        by, eta = _incoming(planets, fleets, av)
+        cands = []
+        for pid, owners in by.items():
+            tgt = pmap.get(int(pid))
+            if tgt is None or tgt[1] == me:
+                continue
+            en = max((s for o, s in owners.items() if o != me), default=0.0)
+            if en <= float(tgt[5]):                       # enemy won't flip it -> no snipe setup
+                continue
+            en_eta = min((eta[int(pid)][o] for o in owners if o != me), default=1e9)
+            src = min(mine, key=lambda p: math.hypot(p[2] - tgt[2], p[3] - tgt[3]))
+            si = OB.solve_intercept(src[2], src[3], tgt, src[5], av)
+            if si is None or si[1] <= en_eta + 1.0:       # must arrive AFTER the flip (+margin)
+                continue
+            prod = tgt[6] if len(tgt) > 6 else 1.0
+            est = max(1.0, en - float(tgt[5])) + prod * (si[1] - en_eta)   # depleted survivor + growth
+            cands.append((si[1], tgt, int(math.ceil(est)) + 1))
+        if not cands:
+            return [list(m) for m in base_moves]
+        cands.sort(key=lambda c: c[0])
+        out = []
+        for _e, tgt, need in cands[:2]:
+            srcs = sorted(mine, key=lambda p: math.hypot(p[2] - tgt[2], p[3] - tgt[3]))
+            out += _minwin(planets, me, av, tgt, srcs, full=False, need_override=need)
+        return out if out else [list(m) for m in base_moves]
+    if key == "finishweak":       # concentrate on the WEAKEST opponent; finish if nearly eliminated
+        tot = {}
+        for p in planets:
+            if p[1] >= 0 and p[1] != me:
+                tot[p[1]] = tot.get(p[1], 0.0) + p[5]
+        for f in fleets:
+            if len(f) >= 7 and int(f[1]) >= 0 and int(f[1]) != me:
+                tot[int(f[1])] = tot.get(int(f[1]), 0.0) + f[6]
+        mine = [p for p in planets if p[1] == me and p[5] > 1]
+        if not tot or not mine:
+            return [list(m) for m in base_moves]
+        weak = min(tot, key=lambda o: tot[o])
+        wpl = [p for p in planets if p[1] == weak]
+        if not wpl:
+            return [list(m) for m in base_moves]
+        targets = wpl if tot[weak] < 110.0 else [sorted(wpl, key=lambda p: -p[6])[0]]   # finish if <110
+        out = []
+        for tgt in targets:
+            srcs = sorted(mine, key=lambda p: math.hypot(p[2] - tgt[2], p[3] - tgt[3]))
+            out += _minwin(planets, me, av, tgt, srcs, full=False)
         return out if out else [list(m) for m in base_moves]
     cand = _candidates(planets, me, key)
     if not cand:
@@ -344,6 +525,12 @@ def agent(obs):
                 cand_plans.append((key, _make_plan(key, base_moves, state)))
             except Exception:
                 pass
+        if EXTRA_STRIKES:                  # TEACHER mode: richer min-win / leader-bash / comet-grab candidates
+            for key in EXTRA_KEYS:
+                try:
+                    cand_plans.append((key, _make_plan(key, base_moves, state)))
+                except Exception:
+                    pass
         for key in KEYS[1:NKEYS]:          # reorders (skip "base")
             cand_plans.append((key, _make_plan(key, base_moves, state)))
         if _POL is not None:
