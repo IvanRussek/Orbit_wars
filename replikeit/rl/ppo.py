@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import copy
+import glob
 import math
 import os
 import random
@@ -448,11 +449,13 @@ def fresh_states(n, seed0):
     return fresh_states_seeds([seed0 + i for i in range(n)])
 
 
-def gate_vs_producer(net, dev, ms, n=20, seed0=90000):
-    """Play the deterministic (argmax) policy vs producer_v2s on the REAL env."""
+def gate_vs_producer(net, dev, ms, n=20, seed0=90000, opp_path=None):
+    """Play the deterministic (argmax) policy vs a gate opponent on the REAL env.
+    opp_path defaults to producer_v2s; pass a BC champion's main.py to gate by
+    'beats our best BC' instead of 'beats producer' (avoids producer-overfit)."""
     import contextlib, io
     from kaggle_environments import make
-    prod = os.path.join(_ROOT, "submissions", "producer_v2s", "main.py")
+    prod = opp_path or os.path.join(_ROOT, "submissions", "producer_v2s", "main.py")
 
     def agent(observation, configuration=None):
         st = sim.state_from_obs(observation)
@@ -472,6 +475,15 @@ def gate_vs_producer(net, dev, ms, n=20, seed0=90000):
         if r[seat] > r[1 - seat]:
             wins += 1
     return wins / max(1, n)
+
+
+def gate_vs_pool(net, dev, ms, pool_paths, n_per=2, seed0=90000):
+    """Gate against a DIVERSE pool (avg win-rate over n_per games vs each bot).
+    A wide pool is a far better ladder proxy than a single opponent -> selects for
+    general strength, not overfit to one matchup (producer/self)."""
+    wrs = [gate_vs_producer(net, dev, ms, n=n_per, seed0=seed0 + 1000 * i, opp_path=p)
+           for i, p in enumerate(pool_paths)]
+    return sum(wrs) / max(1, len(wrs))
 
 
 def main():
@@ -495,7 +507,32 @@ def main():
     ap.add_argument("--gate-n", type=int, default=20)
     ap.add_argument("--workers", type=int, default=1,
                     help="parallel CPU rollout workers (1=serial)")
+    ap.add_argument("--gate-agent", default="",
+                    help="gate opponent main.py (default producer_v2s; set to a BC "
+                         "champion to gate by 'beats our best BC')")
+    ap.add_argument("--ppo-bs", type=int, default=2048,
+                    help="ppo_update minibatch (lower -> less VRAM, e.g. concurrent runs)")
+    ap.add_argument("--league-pool", default="",
+                    help="glob of opponent main.py files (e.g. 'opponents/*.py') -> "
+                         "rollout league sampled from these + gate vs this diverse pool")
+    ap.add_argument("--gate-n-per", type=int, default=2,
+                    help="gate games per pool opponent when --league-pool set")
+    ap.add_argument("--gate-k", type=int, default=0,
+                    help="gate vs a FIXED random subset of k pool bots (0=all); cheaper "
+                         "+ comparable across gates (vs random-per-gate which isn't)")
     args = ap.parse_args()
+    gate_opp = args.gate_agent or None
+    pool_paths = sorted(glob.glob(os.path.join(_ROOT, args.league_pool))) if args.league_pool else None
+    gate_pool = pool_paths
+    if pool_paths and args.gate_k > 0 and args.gate_k < len(pool_paths):
+        gate_pool = sorted(random.Random(0).sample(pool_paths, args.gate_k))  # fixed subset
+    if pool_paths:
+        print(f"[ppo] league={len(pool_paths)} bots, gate={len(gate_pool)} bots "
+              f"({'fixed subset' if gate_pool is not pool_paths else 'full'})")
+
+    def _gate(n):
+        return (gate_vs_pool(net, dev, ms, gate_pool, n_per=args.gate_n_per)
+                if pool_paths else gate_vs_producer(net, dev, ms, n=n, opp_path=gate_opp))
 
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     ck = torch.load(os.path.join(MODELS, f"{args.init}.pt"), map_location=dev, weights_only=False)
@@ -525,14 +562,15 @@ def main():
     pr = None
     if args.workers > 1:
         from .parallel import ParallelRollout
-        opp_paths = [args.league_opp] if args.prod_games > 0 else None
+        opp_paths = pool_paths or ([args.league_opp] if args.prod_games > 0 else None)
         pr = ParallelRollout(ck["cfg"], args.workers, opp_paths=opp_paths)
         print(f"[ppo] parallel rollout: {args.workers} CPU workers"
               + ("  (PFSP self-snapshots disabled in parallel mode)"
                  if args.snap_every else ""))
 
-    base = gate_vs_producer(net, dev, ms, n=args.gate_n)
-    print(f"[ppo] iter0 gate WR vs producer = {base:.3f}")
+    gate_name = "pool" if pool_paths else ("BC" if gate_opp else "producer")
+    base = _gate(args.gate_n)
+    print(f"[ppo] iter0 gate WR vs {gate_name} = {base:.3f}")
     best = base
     for it in range(1, args.iters + 1):
         t0 = time.time()
@@ -544,8 +582,9 @@ def main():
             buf, st = pr.selfplay(seeds, args.max_steps, ms, args.shape_w)
             if args.prod_games > 0:
                 pseeds = [500000 + it * args.prod_games + i for i in range(args.prod_games)]
-                pbuf, pst = pr.vs_agents(pseeds, [args.league_opp] * args.prod_games,
-                                         args.max_steps, ms, args.shape_w)
+                picks = (random.choices(pool_paths, k=args.prod_games) if pool_paths
+                         else [args.league_opp] * args.prod_games)
+                pbuf, pst = pr.vs_agents(pseeds, picks, args.max_steps, ms, args.shape_w)
                 buf = merge_bufs(buf, pbuf); vs_wr = pst["vs_opp_wr"]
         else:
             states = fresh_states(args.games, seed0=1000 + it * args.games)
@@ -559,15 +598,15 @@ def main():
                 pbuf, pst = rollout_vs_agent(net, pstates, opp_agents, args.max_steps, dev, ms, args.shape_w)
                 buf = merge_bufs(buf, pbuf); vs_wr = pst["vs_opp_wr"]
         net.train()
-        info = ppo_update(net, opt, buf, dev, ent_coef=args.ent,
+        info = ppo_update(net, opt, buf, dev, bs=args.ppo_bs, ent_coef=args.ent,
                           teacher=teacher, beta_kl=args.beta_kl)
         line = (f"it{it:03d} {time.time()-t0:5.1f}s sp_wr={st['selfplay_wr_seat0']:.2f} "
                 f"vsP={vs_wr:.2f} trans={len(buf['tok'])} pol={info.get('pol',0):.3f} "
                 f"v={info.get('v',0):.3f} ent={info.get('ent',0):.2f} "
                 f"kl={info.get('kl',0):.3f} klT={info.get('klT',0):.3f} clipf={info.get('clipf',0):.2f}")
         if it % args.gate_every == 0:
-            wr = gate_vs_producer(net, dev, ms, n=args.gate_n)
-            line += f"  ||  GATE wr_vs_producer={wr:.3f}"
+            wr = _gate(args.gate_n)
+            line += f"  ||  GATE wr_vs_{gate_name}={wr:.3f}"
             if wr >= best:
                 best = wr
                 torch.save({"state": net.state_dict(), "cfg": ck["cfg"]},
