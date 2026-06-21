@@ -1,0 +1,18 @@
+{
+  "composite": 0.7083333333333333,
+  "wr2p": 0.6875,
+  "place4p": 0.7291666666666665,
+  "crashes": 0,
+  "n2p": 64,
+  "n4p": 16,
+  "by_opp": {
+    "kuni05_1240": 0.75,
+    "roman": 0.5,
+    "roman_strong": 0.5,
+    "suneet": 0.875,
+    "vickimar": 1.0,
+    "safar1": 0.75,
+    "penguin": 0.75,
+    "shuming": 0.375
+  }
+}

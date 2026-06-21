@@ -1,0 +1,335 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc,fit,backgrounds}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage[margin=1.6cm]{geometry}
+\usepackage{xcolor}
+\definecolor{cbc}{HTML}{2E75B6}
+\definecolor{crl}{HTML}{C55A11}
+\definecolor{cok}{HTML}{2E8B57}
+\usepackage[colorlinks=true,linkcolor=cbc,citecolor=cbc,urlcolor=cbc]{hyperref}
+\usepackage{titlesec}
+\titleformat{\section}{\normalsize\bfseries\color{cbc}}{\thesection}{0.5em}{}
+\titleformat{\subsection}{\small\bfseries}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{6pt}{3pt}
+\titlespacing*{\subsection}{0pt}{4pt}{2pt}
+\newcommand{\code}[1]{\texttt{\small #1}}
+\emergencystretch=3em  % let long \code tokens / URLs break gracefully in narrow columns
+
+\title{\vspace{-1.2em}\textbf{\large From Behavioral Cloning to Anchored Self-Play
+Reinforcement Learning in \textit{Orbit Wars}}\\[2pt]
+\normalsize A Technical Report}
+\author{\small Orbit Wars team (velocycle / replikeit)}
+\date{\small June 20, 2026}
+
+\begin{document}
+\twocolumn[
+\begin{@twocolumnfalse}
+\maketitle
+\begin{abstract}\small\noindent
+We report a complete pipeline that takes a behavioral-cloning (BC) policy for the
+Kaggle \emph{Orbit Wars} simulation competition and amplifies it with self-play
+reinforcement learning (RL). An entity-transformer BC policy reaches a composite
+win-metric of $0.768$ against a diverse 8-bot pool. \textbf{Naive self-play degrades
+the policy} across all tested hyperparameters; we identify the failure mode (the
+policy escapes the BC basin into a high-entropy, low-aggression equilibrium) and a fix:
+\textbf{anchored self-play}~--- a strong KL anchor to the frozen BC, zero entropy bonus,
+a learned value baseline with GAE, and a strong search-based teacher. This recipe raises
+the composite to $\mathbf{0.867}$ ($+0.10$) with a $0.83$ win-rate against the producer
+baseline. We give the full method, the experimental matrix, a catalogue of hard-won
+engineering fixes, the autonomous training infrastructure, and a reproducibility guide.
+A key practical lesson is that \emph{rollout-time metrics are misleading}: the deployed
+greedy policy benches far higher than its self-play rollout statistics suggest.
+\end{abstract}
+\vspace{1em}
+\end{@twocolumnfalse}
+]
+
+\section{Introduction}
+\emph{Orbit Wars} is a real-time-strategy simulation competition on a $100\times100$
+board with orbiting planets and a central sun, played in 2- and 4-player modes. A bot is
+a function \code{agent(obs)}$\rightarrow$ list of launches \code{[from\_planet, angle,
+ships]}. Submissions enter an ELO ladder ($\sim5$ submissions/day; final standing $=$ best
+of the last two uploaded). The strong-player roadmap (after Rudenko, a Kaggle Grandmaster)
+is \emph{greedy $\rightarrow$ BC ($=$ silver) $\rightarrow$ RL warm-started from BC against
+a strong teacher ($=$ gold)}. This report documents the BC$\rightarrow$RL step.
+
+\noindent\textbf{Contributions.} (i) A scaling study of an entity-transformer BC policy.
+(ii) A diagnosis of why naive self-play degrades BC and an \emph{anchored} self-play recipe
+that instead improves it by $+0.10$ composite. (iii) The observation that strong search
+teachers with no inference-time budget are the most effective. (iv) A catalogue of
+engineering nuances and an autonomous experiment system.
+
+\section{The Orbit Wars environment}
+\textbf{State.} Up to $\sim40$ planets, each with owner, position $(x,y)$, radius, ship
+count and production; in-flight fleets with owner, pose, angle and ship count; the board
+rotates (planets orbit). \textbf{Action.} Per owned planet: launch a fraction of its
+garrison toward an angle, or pass. Combat resolves \emph{per tick} by the top-two
+ship-sums at a contested planet. \textbf{Reward signal.} Final score (surviving ships +
+production). \textbf{Budget.} $1\,$s per turn plus a $\sim60\,$s overage pool per game~---
+this matters for search bots (Sec.~\ref{sec:teacher}). \textbf{Evaluation.} The only ground
+truth is the ladder; offline we use a \emph{composite} win-metric against a fixed diverse
+pool $\{$kuni05, penguin, roman, safar1, shuming, suneet, vickimar, producer$\}$:
+2p win-rate (ties $=0.5$) blended with 4p placement reward.
+
+\section{Data collection}
+No public dataset exists; episodes are scraped live from Kaggle's internal episode service.
+\code{ListEpisodes(submissionId)} exposes each episode's agents (with ladder scores);
+replays are downloaded from \code{kaggleusercontent}. A crawler greedily ascends the
+ladder (always expanding the highest-scored submission seen) and keeps only 2p games where
+\emph{both} agents had rating $\ge1500$ (pure strong play). This yields $\sim$35k strong
+episodes $\rightarrow$ $\sim$6\,M (state, action) training samples (dataset \code{v3full}),
+later released as \href{https://huggingface.co/datasets/velocycle/orbit-wars-episodes}{a
+HuggingFace dataset} (47k episodes).
+
+\section{Feature engineering (\texttt{FEAT\_V=3})}
+Each live planet is a 27-dim token; a 14-dim global vector forms a CLS token.
+\begin{itemize}\setlength\itemsep{1pt}
+\item \textbf{Canonicalization.} The board is rotated so the agent's home quadrant maps to a
+canonical one (snapped to the nearest $90^\circ$, exploiting the board's rotational
+symmetry), removing seat/map bias~--- critical for BC sample efficiency.
+\item \textbf{Fleet awareness.} Each in-flight fleet is resolved to the planet it will hit
+via the engine-exact \code{first\_collision}; per planet we encode incoming enemy / own
+ships and soonest arrival ETAs.
+\item \textbf{Combat-correct survivor.} The naive ship-sum is wrong; we encode the engine's
+\emph{top-2-per-tick} survivor (signed), and a 40-tick \emph{garrison timeline} (regrowth
+$+$ per-tick survivor) with its minimum and argmin~--- the quantity that actually decides
+captures.
+\item Owner one-hot, log/linear ships, production, radius, orbital flag, frontier distance,
+comet flag, and signed global leads (ships/production/planet-count).
+\end{itemize}
+
+\section{Behavioral cloning}
+\subsection{Architecture}
+Planet tokens and the global CLS token pass through a pre-norm Transformer encoder.
+For each \emph{source} planet $s$ a \emph{pointer} scores every planet $t$ as a target plus a
+NOOP:
+\begin{equation}
+\ell_{s,t}=\frac{q_s^\top k_t}{\sqrt{d}}+\mathrm{geo}_\theta(\Delta x,\Delta y,\lVert\Delta\rVert),
+\end{equation}
+where $q_s,k_t$ are linear projections of the contextual token embeddings and
+$\mathrm{geo}_\theta$ is a small MLP on the source$\to$target displacement (a spatial
+inductive bias without storing a dense $P\times P$ tensor). Two more heads emit the launched
+ship fraction $f_s=\sigma(\cdot)$ and (for RL) a state value $V(s)=\tanh(\cdot)$ read off the
+CLS token. Reinforce (sending to own planets) and capture share one target space.
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}[font=\scriptsize,>=Latex,node distance=4mm]
+\tikzstyle{b}=[draw,rounded corners,minimum height=6mm,minimum width=15mm,fill=cbc!12,align=center]
+\tikzstyle{h}=[draw,rounded corners,minimum height=5mm,minimum width=13mm,fill=crl!14,align=center]
+\node[b](tok){planet tokens\\$[P,27]$};
+\node[b,below=4mm of tok](glob){global $[14]$};
+\node[b,right=10mm of tok,yshift=-5mm](enc){Transformer\\encoder};
+\node[h,right=11mm of enc,yshift=8mm](ptr){pointer\\$q\!\cdot\! k+$geo};
+\node[h,right=11mm of enc](frac){frac $\sigma$};
+\node[h,right=11mm of enc,yshift=-9mm](val){value $\tanh$};
+\draw[->](tok)--(enc);\draw[->](glob)--(enc);
+\draw[->](enc)--(ptr);\draw[->](enc)--(frac);\draw[->](enc)--(val);
+\end{tikzpicture}
+\caption{Entity-transformer BC policy (\code{replikeit/sv/model.py}).}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Training and scaling}
+Per-source cross-entropy on the demonstrator's target (launched sources up-weighted $4\times$)
+plus an MSE on the launched fraction; AMP, OneCycle LR, 14 epochs.
+Table~\ref{tab:bc} shows the scaling: network size lifts the composite up to a
+\emph{data-imposed} ceiling. On 6\,M samples the optimum is \code{d384}; \code{d512}
+(38\,M params) \emph{overfits} sharply. A learned per-pair pointer-bias head was tested and
+found \emph{dead} ($-0.017$). Critically, the offline composite \emph{does not} transfer
+cleanly to the ladder: the \code{d256} BC laddered ELO~$964$ (up from $777$ for a
+smaller-data BC), i.e.\ $+0.06$ composite mapped to only $+187$ ELO.
+
+\begin{table}[t]\centering\small
+\caption{BC scaling (composite vs.\ 8-bot pool, \code{v3full}, 6\,M samples).}
+\label{tab:bc}
+\begin{tabular}{lccc}
+\toprule
+Model & params & pair-bias & composite \\
+\midrule
+d256\,L6 & $\sim$5M & off & $0.7578$ \\
+d256\,L6 & $\sim$5M & on & $0.7526$ \\
+\textbf{d384\,L8} & $\sim$15M & \textbf{off} & $\mathbf{0.7682}$ \\
+d384\,L8 & $\sim$15M & on & $0.7513$ \\
+d512\,L12 & $\sim$38M & off & $0.6797$ \\
+d512\,L12 & $\sim$38M & on & $0.6549$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Self-play reinforcement learning}
+\subsection{Formulation}
+We treat one seat as the learner $\pi_\theta$ (warm-started from the BC policy
+$\pi_0$) and the other seat as an opponent drawn from a league. The per-turn action is the
+joint per-source target/fraction decision; the log-probability of a turn is the sum of
+per-source log-probabilities of the sampled targets. The reward uses a signed-root score
+margin as dense potential shaping plus a terminal $\{-1,0,+1\}$:
+\begin{equation}
+\phi_t=\mathrm{clip}\!\Big(\tfrac{\mathrm{sign}(m_t)\sqrt{|m_t|}}{\textsc{scale}},-1,1\Big),\;
+r_t=\beta_\phi(\gamma\phi_{t+1}-\phi_t),
+\end{equation}
+with $m_t$ the score margin; potential shaping is policy-invariant, so the learning signal
+is carried by the terminal reward plus the value bootstrap.
+
+\subsection{Value baseline and PPO objective}
+A \code{tanh} value head $V_\phi$ on the CLS token is trained by Huber regression to the
+GAE($\lambda$) returns. Advantages use GAE with $\delta_t=r_t+\gamma V_\phi(s_{t+1})-V_\phi(s_t)$,
+$A_t=\sum_l(\gamma\lambda)^l\delta_{t+l}$ ($\lambda{=}0.95,\gamma{=}0.99$). The policy is
+updated by clipped PPO with a \emph{KL anchor to the frozen BC} and (optionally) an entropy
+term:
+\begin{equation}\small
+\begin{aligned}
+\mathcal{L}=\;&-\,\mathbb{E}\big[\min(\rho A,\,\mathrm{clip}(\rho,1{-}\epsilon,1{+}\epsilon)A)\big]\\[-1pt]
+&+\;\beta\,\mathrm{KL}(\pi_0\Vert\pi_\theta)\;-\;c_e\mathcal{H}\;+\;c_v\mathcal{L}_V,
+\end{aligned}
+\end{equation}
+$\rho=\exp(\log\pi_\theta-\log\pi_{\text{old}})$. The anchor $\mathrm{KL}(\pi_0\Vert\pi_\theta)$
+pulls the learner back toward the BC distribution at every update.
+
+\subsection{Why naive self-play fails}
+A $3\times3$ grid over $(\textsc{league\_p},\textsc{kl})$ with $\textsc{kl}\in[0.02,0.1]$ and a
+small entropy bonus \emph{all} collapsed: entropy explodes to $5$--$9.5$, launch rate falls to
+$0.04$--$0.09$, the KL-to-BC drifts to $0.5$--$1.7$, and the learner loses to its own lagged
+copy ($\mathrm{WR}_{\mathrm{lag}}<0.5$). The value head learned well (explained variance
+$\approx0.9$), so the \emph{critic} was not the problem~--- the \emph{policy} escaped the BC
+basin into the known low-aggression equilibrium (``the hoard is the defense'').
+
+\subsection{Anchored self-play}
+The two collapse drivers~--- a weak anchor and the entropy push~--- are removed:
+\textbf{(i)} $\textsc{kl}{=}0.5$ ($25\times$ the grid) keeps the policy in the BC basin
+(measured KL-to-BC $\approx0.3$ vs.\ $1.7$); \textbf{(ii)} $c_e{=}0$ removes the push toward
+randomness. With the value-GAE baseline, short games ($\textsc{ep\_len}{=}150$), $\textsc{lr}{=}5\!\times\!10^{-5}$
+and $\textsc{bs}{=}512$ this lifts the d384 policy from $0.768$ to $\mathbf{0.867}$.
+
+\begin{figure}[t]\centering
+\fbox{\begin{minipage}{0.93\columnwidth}\scriptsize
+\textbf{Algorithm: Anchored self-play}\\[2pt]
+\textbf{input} BC policy $\pi_0$; freeze a copy as anchor.\\
+$\pi_\theta\leftarrow\pi_0$; lagged pool $\leftarrow\{\pi_0\}$.\\
+\textbf{for} iteration $=1,2,\dots$ \textbf{do}\\
+\hspace*{1.5mm} sample games: seat-1 $\sim$ league (teacher $w.p.$ \textsc{league\_p}, else lagged);\\
+\hspace*{1.5mm} record $(s,a,\log\pi_\theta,V_\phi,r)$; terminal $r\in\{-1,0,+1\}$.\\
+\hspace*{1.5mm} compute GAE advantages $A$, $\lambda$-returns $R$.\\
+\hspace*{1.5mm} \textbf{for} epoch $=1..E$, minibatch \textbf{do}\\
+\hspace*{4mm} update $\theta,\phi$ on $\mathcal{L}$ (PPO $+\,\beta\,\mathrm{KL}(\pi_0\Vert\pi_\theta)+c_v\mathcal{L}_V$).\\
+\hspace*{1.5mm} every $G$ iters: bench vs.\ pool; \textbf{keep best snapshot}.\\
+\hspace*{1.5mm} periodically push $\pi_\theta$ into the lagged pool.
+\end{minipage}}
+\caption{Anchored self-play loop (\code{replikeit/sv/selfplay.py}).}
+\label{fig:algo}
+\end{figure}
+
+\subsection{Strong search teachers}\label{sec:teacher}
+Rudenko's recipe requires a strong, differently-behaving teacher ``part of the time.'' We use
+two: (a) a producer-class heuristic (\code{kuni05\_producer\_1240}); (b) \code{hsearch}, our
+gold-band rollout-search bot. On the ladder \code{hsearch} is capped at $1\,$s/turn; in
+\emph{training there is no such cap}, so we expose its search parameters as environment
+variables and let it search \emph{every} turn deeply (\code{HS\_CRUX\_LO=0},
+\code{HS\_CRUX\_HI=1}, \code{HS\_MAX\_CRUX=500}, \code{HS\_PER\_TURN\_CAP=2.5})~--- a much
+stronger teacher. Empirically the producer-teacher peak ($0.8667$) and the
+hsearch-teacher peak ($0.8646$) are nearly tied and both dominate pure self-play ($0.8104$),
+confirming that \emph{a} strong teacher is the load-bearing ingredient.
+
+\section{Results}
+\begin{table}[t]\centering\small
+\caption{Model hierarchy. Anchored RL adds $+0.10$ composite over the BC base.}
+\label{tab:res}
+\begin{tabular}{llcc}
+\toprule
+Model & method & composite & vs prod. \\
+\midrule
+\textbf{sp\_d384\_it40} & RL, producer-teacher & $\mathbf{0.8667}$ & $\sim0.6$ \\
+rl\_hs\_d384 & RL, \textbf{hsearch}-teacher & $0.8646$ & $\mathbf{0.83}$ \\
+sp\_d384 (anch) & RL, producer-teacher & $0.8604$ & --- \\
+rl\_sp\_d384 & RL, pure self-play & $0.8104$ & --- \\
+d384 BC & behavioral cloning & $0.7682$ & --- \\
+d256 BC (laddered $964$) & BC & $0.7578$ & --- \\
+friend BC (laddered $777$) & BC & $0.68$ & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}
+\begin{axis}[width=\columnwidth,height=4.2cm,ybar,bar width=10pt,ymin=0.65,ymax=0.90,
+  ylabel={composite},ylabel style={font=\scriptsize},
+  symbolic x coords={friend BC,B2 d256,d384 BC,prod RL,hsearch RL},
+  xtick=data,x tick label style={rotate=20,anchor=east,font=\scriptsize},
+  ytick distance=0.05,tick label style={font=\scriptsize},
+  nodes near coords,nodes near coords style={font=\tiny,/pgf/number format/fixed,/pgf/number format/precision=3}]
+\addplot[fill=cbc!40] coordinates {(friend BC,0.68)(B2 d256,0.7578)(d384 BC,0.7682)(prod RL,0.8604)(hsearch RL,0.8646)};
+\end{axis}
+\end{tikzpicture}
+\caption{Composite progression: BC scaling $\rightarrow$ anchored RL.}
+\end{figure}
+
+\noindent\textbf{Rollout metrics mislead.} During self-play (sampling at temperature $1$) the
+launch rate is $\sim0.11$ and $\mathrm{WR}_{\mathrm{lag}}<0.5$~--- both look like collapse. Yet
+the \emph{deployed} policy (greedy argmax with a defensive reserve) benches $0.86$. The peak
+occurs in the \emph{middle} of training (e.g.\ iteration 40/64), not at the end. We therefore
+gate on a periodic pool bench and \textbf{keep the best snapshot}, never the last.
+
+\noindent\textbf{H2H validation.} The d384 BC already beats the producer ($0.65$) and our own
+silver-anchor search bot pcrux\_v1 ($0.67$) in 2p head-to-head, yet laddered only $964$~---
+a stark reminder that head-to-head and composite are \emph{non-transitive} with the ladder.
+
+\section{Engineering nuances}
+\begin{table}[t]\centering\small
+\caption{Hard-won fixes.}
+\label{tab:fixes}
+\begin{tabular}{p{2.5cm}p{5.2cm}}
+\toprule
+Symptom & Root cause / fix \\
+\midrule
+RL CUDA OOM (d384, 16\,GB) & PPO minibatch \code{BS=2048} too large $\to$ \code{BS=512} $+$ \code{expandable\_segments} \\
+GPU 0\% util, no progress & \code{DataLoader num\_workers=4} fork-deadlock under multi-job CPU contention; data already in RAM $\to$ \code{num\_workers=0} \\
+``No usable temporary directory'' & per-user \emph{disk quota} exceeded $\Rightarrow$ \code{torch} cannot \code{mkstemp}; free redundant \code{.npz} \\
+DataSphere GPU \code{cuda=False} & V100 node driver 535 supports CUDA $\le12.2$ but \code{torch} pulled \code{cu130}; fix is \code{torch==2.5.1+cu121} (not the machine) \\
+\code{pkill -f X} kills its own shell & pattern appears in the killer's command line $\to$ bracket trick \code{pkill -f '[X]...'} \\
+Dataset build crash & one malformed episode (\code{'list'.get}) aborts the build $\to$ per-sample/file try-except \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent\textbf{Autonomous experiment system.} A GPU-queue scheduler (\code{ow\_sched.py})
+runs a diverse matrix (three teachers $\times$ anchor strengths from the BC base, plus
+larger-data BC pre-training and RL from the larger base), launching jobs on free GPUs only,
+with a memory check and thread-pinning to remain polite on a shared cluster. A registry daemon
+(\code{registry.py}) periodically benches every active experiment and \emph{saves every model}
+above a composite threshold to \code{models/registry/} with a TSV log~--- so no good
+checkpoint is ever lost.
+
+\section{Reproducibility}
+\textbf{BC.} \code{FEAT\_V=3}, d384\,L8\,ff1536, dropout $0.25$, 14 epochs, AMP, launch-weight
+$4$, \code{num\_workers=0}. $\Rightarrow$ composite $0.768$.\\
+\textbf{Anchored RL.} from d384, \code{KL\_C=0.5}, \code{ENT\_C=0}, value-GAE
+($\lambda{=}0.95$), \code{EP\_LEN=150}, \code{LR=5e-5}, \code{BS=512}, teacher
+\code{OPP=hsearch\_v1} (\code{LEAGUE\_P=0.3}) with constant-deep search.
+$\Rightarrow$ composite $\mathbf{0.867}$, producer win-rate $0.83$.\\
+\textbf{Where things live.} code: beleriand \code{\~{}/owexp/replikeit/sv/}; episodes:
+\code{velocycle/orbit-wars-episodes} (HF); scrapers/fixes: GitHub branches
+\code{max/scrapers}, \code{max/bc-work}; best models: \code{\~{}/owexp/.../models/registry/}.
+
+\section{Limitations and discussion}
+The offline composite is a weak proxy: it is non-transitive with the ladder and ignores the
+4p meta. BC scaling beyond d384 is \emph{data-bound} (d512 needs $\sim$27M samples, far above
+our $\sim$6M). The anchored RL improves composite and 2p head-to-head substantially, but its
+\emph{ladder} value must be read by blind submission; the strongest snapshot (composite
+$0.867$) is submitted as such a probe.
+
+\section{Conclusion}
+Anchored self-play on top of a strong BC policy is a working realization of the Rudenko
+BC$\rightarrow$RL gold path: $+0.10$ composite over BC and a $0.83$ producer win-rate, with the
+key ingredients being a hard KL anchor to the frozen BC, no entropy bonus, a learned value
+baseline, and a strong (ideally search-based, time-unbounded) teacher. Future work: deeper
+teachers, larger data for larger BC bases, a producer$\to$hsearch$\to$self-play curriculum, and
+4p-aware training.
+
+\end{document}

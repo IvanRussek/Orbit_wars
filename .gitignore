@@ -28,3 +28,16 @@ kaggle.json
 .env
 *.env
 vladkoch_research/arXiv-2301.01609v2/
+*.zip
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.aux
+*.bbl
+*.blg
+*.brf
+*.idx
+*.lof
+*.lot
+*.out
+*.toc
