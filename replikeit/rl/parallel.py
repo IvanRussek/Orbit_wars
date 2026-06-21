@@ -19,7 +19,7 @@ from concurrent.futures import ProcessPoolExecutor
 import torch
 import torch.multiprocessing as mp
 
-from .ppo import (fresh_states_seeds, load_agent, rollout_selfplay,
+from .ppo import (fresh_states_seeds, load_agent, net_agent, rollout_selfplay,
                   rollout_vs_agent)
 from replikeit.sv.model import BCPolicy
 
@@ -36,6 +36,25 @@ def _init_worker(cfg, opp_paths):
               opps={p: load_agent(p) for p in (opp_paths or [])})
 
 
+def _opp_for(path, ms):
+    """Resolve an opponent path to a callable, cached. A .pt is a PFSP self-snapshot
+    (load as a frozen BCPolicy -> net_agent on CPU); a .py is a kaggle file agent."""
+    a = _W["opps"].get(path)
+    if a is None:
+        if path.endswith(".pt"):
+            ck = torch.load(path, map_location="cpu", weights_only=False)
+            snet = BCPolicy(**_W["cfg"])
+            snet.load_state_dict(ck["state"])
+            snet.eval()
+            for p in snet.parameters():
+                p.requires_grad_(False)
+            a = net_agent(snet, "cpu", ms)
+        else:
+            a = load_agent(path)
+        _W["opps"][path] = a
+    return a
+
+
 def _refresh(shm_path):
     blob = torch.load(shm_path, map_location="cpu", weights_only=False)
     if blob["ver"] != _W["ver"]:
@@ -43,17 +62,18 @@ def _refresh(shm_path):
         _W["ver"] = blob["ver"]
 
 
-def _run_shard(seeds, max_steps, ms, shape_w, shm_path, opp_path, sample):
+def _run_shard(seeds, max_steps, ms, shape_w, shm_path, opp_path, sample, temp=1.0):
     """Worker entry: refresh weights, build this shard's boards, run a rollout."""
     _refresh(shm_path)
     net = _W["net"]
     states = fresh_states_seeds(seeds)
     if opp_path is None:
-        buf, st = rollout_selfplay(net, states, max_steps, "cpu", ms, shape_w, sample=sample)
+        buf, st = rollout_selfplay(net, states, max_steps, "cpu", ms, shape_w,
+                                   sample=sample, temp=temp)
     else:
-        opp = _W["opps"][opp_path]
+        opp = _opp_for(opp_path, ms)
         buf, st = rollout_vs_agent(net, states, [opp] * len(states),
-                                   max_steps, "cpu", ms, shape_w)
+                                   max_steps, "cpu", ms, shape_w, temp=temp)
     return buf, st
 
 
@@ -91,10 +111,10 @@ class ParallelRollout:
         torch.save({"ver": self.ver, "sd": sd}, tmp)
         os.replace(tmp, self.shm)
 
-    def selfplay(self, seeds, max_steps, ms, shape_w, sample=True):
+    def selfplay(self, seeds, max_steps, ms, shape_w, sample=True, temp=1.0):
         shards = _chunk(list(seeds), self.workers)
         futs = [self.ex.submit(_run_shard, sh, max_steps, ms, shape_w,
-                               self.shm, None, sample) for sh in shards]
+                               self.shm, None, sample, temp) for sh in shards]
         bufs, wins, ng = [], 0, 0
         for f in futs:
             buf, st = f.result()
@@ -102,9 +122,9 @@ class ParallelRollout:
         return _merge(bufs), {"selfplay_wr_seat0": wins / max(1, ng),
                               "n_trans": sum(len(b["tok"]) for b in bufs)}
 
-    def vs_agents(self, seeds, opp_picks, max_steps, ms, shape_w):
-        """opp_picks: list (len==len(seeds)) of opponent file paths. Games sharing
-        an opponent are batched into one shard."""
+    def vs_agents(self, seeds, opp_picks, max_steps, ms, shape_w, temp=1.0):
+        """opp_picks: list (len==len(seeds)) of opponent paths (.py file agents or
+        .pt PFSP self-snapshots). Games sharing an opponent are batched into a shard."""
         by_opp = {}
         for s, opp in zip(seeds, opp_picks):
             by_opp.setdefault(opp, []).append(s)
@@ -112,7 +132,7 @@ class ParallelRollout:
         for opp, sds in by_opp.items():
             for sh in _chunk(sds, max(1, self.workers // max(1, len(by_opp)))):
                 futs.append((opp, self.ex.submit(_run_shard, sh, max_steps, ms,
-                                                 shape_w, self.shm, opp, True)))
+                                                 shape_w, self.shm, opp, True, temp)))
         bufs, wins, n = [], 0, 0
         for _, f in futs:
             buf, st = f.result()

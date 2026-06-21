@@ -138,16 +138,21 @@ def materialize(state, seat, chosen, frac, ft, ms, defend=1.5):
     return moves
 
 
-def sample_turn(logits_i, smask, sample=True):
+def sample_turn(logits_i, smask, sample=True, temp=1.0):
     """logits_i[P,P+1] -> chosen[P] (class per source), logp_src[P] (per-source
     selected log-prob, 0 for non-sources), entropy (mean). Per-source log-probs
-    keep PPO ratios bounded (each source is its own PPO sample)."""
+    keep PPO ratios bounded (each source is its own PPO sample). temp scales the
+    logits for sampling-time exploration (T<1 greedier, T>1 more explore); the
+    returned logp is under the SAME temp so PPO's ratio stays consistent (ppo_update
+    must use the same temp). argmax (sample=False) is temp-invariant."""
     chosen = np.full(P_MAX, -1, np.int64)
     logp_src = np.zeros(P_MAX, np.float32)
     src_idx = np.nonzero(smask)[0]
     if len(src_idx) == 0:
         return chosen, logp_src, 0.0
-    rows = logits_i[src_idx]                      # [S, P+1]
+    rows = logits_i[src_idx]                       # [S, P+1]
+    if temp != 1.0:
+        rows = rows / temp
     logp_all = F.log_softmax(rows, dim=-1)        # [S, P+1]
     p_all = logp_all.exp()
     if sample:
@@ -221,10 +226,11 @@ def _alive(state, seat):
 # self-play rollout (2p): both seats = current policy, collect both trajectories
 # --------------------------------------------------------------------------- #
 @torch.no_grad()
-def rollout_selfplay(net, init_states, max_steps, dev, ms, shape_w, sample=True):
+def rollout_selfplay(net, init_states, max_steps, dev, ms, shape_w, sample=True, temp=1.0):
     """init_states: list of fresh 2p sim states. Returns a flat transition buffer
     and episode stats. Both seats are on-policy; we collect both. sample=False
-    (argmax) makes the rollout deterministic -> used to check parallel==serial."""
+    (argmax) makes the rollout deterministic -> used to check parallel==serial.
+    temp = sampling exploration temperature (see sample_turn)."""
     n = len(init_states)
     states = [copy.deepcopy(s) for s in init_states]
     done = [False] * n
@@ -244,7 +250,7 @@ def rollout_selfplay(net, init_states, max_steps, dev, ms, shape_w, sample=True)
         moves_by_game = {g: [None, None] for g in active}
         for k, (g, se) in enumerate([(g, se) for g in active for se in (0, 1)]):
             ft = fts[k]
-            chosen, logp, _ent = sample_turn(logits_c[k], ft["smask"], sample=sample)
+            chosen, logp, _ent = sample_turn(logits_c[k], ft["smask"], sample=sample, temp=temp)
             mv = materialize(states[g], se, chosen, frac_c[k], ft, ms)
             moves_by_game[g][se] = mv
             tj = traj[(g, se)]
@@ -296,7 +302,7 @@ def rollout_selfplay(net, init_states, max_steps, dev, ms, shape_w, sample=True)
 
 
 @torch.no_grad()
-def rollout_vs_agent(net, init_states, opp_agents, max_steps, dev, ms, shape_w, opp_seat=1):
+def rollout_vs_agent(net, init_states, opp_agents, max_steps, dev, ms, shape_w, opp_seat=1, temp=1.0):
     """Learner (seat 1-opp_seat) = current net (sampling) vs per-game callable
     opponents (opp_agents[g]). Collects only learner transitions. Returns the buf
     plus per-game win flags (for PFSP opponent weighting)."""
@@ -318,7 +324,7 @@ def rollout_vs_agent(net, init_states, opp_agents, max_steps, dev, ms, shape_w, 
         val_c = value.float().cpu().numpy()
         for k, g in enumerate(active):
             ft = fts[k]
-            chosen, logp, _e = sample_turn(logits_c[k], ft["smask"], sample=True)
+            chosen, logp, _e = sample_turn(logits_c[k], ft["smask"], sample=True, temp=temp)
             mv_le = materialize(states[g], le, chosen, frac_c[k], ft, ms)
             ov = obs_view(states[g], opp_seat)
             try:
@@ -375,7 +381,7 @@ def merge_bufs(*bufs):
 
 
 def ppo_update(net, opt, buf, dev, epochs=2, bs=2048, clip=0.2, vf=0.5,
-               ent_coef=0.01, max_grad=1.0, teacher=None, beta_kl=0.0):
+               ent_coef=0.01, max_grad=1.0, teacher=None, beta_kl=0.0, temp=1.0):
     tok = torch.from_numpy(np.stack(buf["tok"])).to(dev)
     pm = torch.from_numpy(np.stack(buf["pm"])).to(dev)
     gv = torch.from_numpy(np.stack(buf["gv"])).to(dev)
@@ -394,7 +400,7 @@ def ppo_update(net, opt, buf, dev, epochs=2, bs=2048, clip=0.2, vf=0.5,
             with _autocast(dev):
                 logits, _frac, value = net(tok[idx], pm[idx], gv[idx], return_value=True)
             logits = logits.float(); value = value.float()            # fp32 loss math
-            lp = F.log_softmax(logits, dim=-1)                        # [b,P,P+1]
+            lp = F.log_softmax(logits / temp, dim=-1)                 # [b,P,P+1] same temp as rollout
             ch = chosen[idx].clamp(min=0)                            # [b,P]
             sel = lp.gather(2, ch.unsqueeze(-1)).squeeze(-1)         # [b,P] per-source new
             m = sm[idx].float()                                      # [b,P]
@@ -520,6 +526,13 @@ def main():
     ap.add_argument("--gate-k", type=int, default=0,
                     help="gate vs a FIXED random subset of k pool bots (0=all); cheaper "
                          "+ comparable across gates (vs random-per-gate which isn't)")
+    ap.add_argument("--temp", type=float, default=1.0,
+                    help="rollout sampling temperature (T<1 greedier/fewer bad moves, "
+                         "T>1 more exploration); applied in rollout AND ppo_update")
+    ap.add_argument("--ent-target", type=float, default=0.0,
+                    help="dynamic exploration: if >0, adapt the entropy coef each iter to "
+                         "hold mean per-source entropy near this target (fights collapse/drift; "
+                         "0=fixed --ent). BC policy entropy is ~0.6-0.9, so ~0.8 is a sane floor")
     args = ap.parse_args()
     gate_opp = args.gate_agent or None
     pool_paths = sorted(glob.glob(os.path.join(_ROOT, args.league_pool))) if args.league_pool else None
@@ -557,7 +570,9 @@ def main():
         static_pool.append(("kuni05", load_agent(args.league_opp)))
         static_pool.append(("bc", net_agent(snapshot_net(net, ck["cfg"], dev), dev, ms)))
         print(f"[ppo] league: kuni05 + frozen-BC + PFSP snaps (every {args.snap_every})")
-    snapshots = []   # (name, callable)
+    snapshots = []   # (name, callable) — serial-mode PFSP
+    snap_dir = os.path.join(MODELS, "snaps")
+    snap_paths = []  # parallel-mode PFSP: ckpt file paths shipped to workers
 
     pr = None
     if args.workers > 1:
@@ -565,13 +580,14 @@ def main():
         opp_paths = pool_paths or ([args.league_opp] if args.prod_games > 0 else None)
         pr = ParallelRollout(ck["cfg"], args.workers, opp_paths=opp_paths)
         print(f"[ppo] parallel rollout: {args.workers} CPU workers"
-              + ("  (PFSP self-snapshots disabled in parallel mode)"
+              + (f"  + PFSP self-snapshots every {args.snap_every}"
                  if args.snap_every else ""))
 
     gate_name = "pool" if pool_paths else ("BC" if gate_opp else "producer")
     base = _gate(args.gate_n)
     print(f"[ppo] iter0 gate WR vs {gate_name} = {base:.3f}")
     best = base
+    ent_coef = args.ent          # adapted each iter when --ent-target > 0
     for it in range(1, args.iters + 1):
         t0 = time.time()
         net.eval()
@@ -579,12 +595,14 @@ def main():
         if pr is not None:
             pr.broadcast(net)
             seeds = [1000 + it * args.games + i for i in range(args.games)]
-            buf, st = pr.selfplay(seeds, args.max_steps, ms, args.shape_w)
+            buf, st = pr.selfplay(seeds, args.max_steps, ms, args.shape_w, temp=args.temp)
             if args.prod_games > 0:
                 pseeds = [500000 + it * args.prod_games + i for i in range(args.prod_games)]
-                picks = (random.choices(pool_paths, k=args.prod_games) if pool_paths
-                         else [args.league_opp] * args.prod_games)
-                pbuf, pst = pr.vs_agents(pseeds, picks, args.max_steps, ms, args.shape_w)
+                base = pool_paths or [args.league_opp]
+                league = base + snap_paths                       # + PFSP self-snapshots
+                w = [1.0] * len(base) + [2.0] * len(snap_paths)   # snapshots weighted up
+                picks = random.choices(league, weights=w, k=args.prod_games)
+                pbuf, pst = pr.vs_agents(pseeds, picks, args.max_steps, ms, args.shape_w, temp=args.temp)
                 buf = merge_bufs(buf, pbuf); vs_wr = pst["vs_opp_wr"]
         else:
             states = fresh_states(args.games, seed0=1000 + it * args.games)
@@ -598,11 +616,15 @@ def main():
                 pbuf, pst = rollout_vs_agent(net, pstates, opp_agents, args.max_steps, dev, ms, args.shape_w)
                 buf = merge_bufs(buf, pbuf); vs_wr = pst["vs_opp_wr"]
         net.train()
-        info = ppo_update(net, opt, buf, dev, bs=args.ppo_bs, ent_coef=args.ent,
-                          teacher=teacher, beta_kl=args.beta_kl)
+        info = ppo_update(net, opt, buf, dev, bs=args.ppo_bs, ent_coef=ent_coef,
+                          teacher=teacher, beta_kl=args.beta_kl, temp=args.temp)
+        if args.ent_target > 0:   # dynamic exploration: nudge ent_coef toward the target
+            ent_coef = float(min(0.2, max(1e-4,
+                       ent_coef * math.exp(0.7 * (args.ent_target - info.get("ent", args.ent_target))))))
         line = (f"it{it:03d} {time.time()-t0:5.1f}s sp_wr={st['selfplay_wr_seat0']:.2f} "
                 f"vsP={vs_wr:.2f} trans={len(buf['tok'])} pol={info.get('pol',0):.3f} "
                 f"v={info.get('v',0):.3f} ent={info.get('ent',0):.2f} "
+                f"entc={ent_coef:.3f} "
                 f"kl={info.get('kl',0):.3f} klT={info.get('klT',0):.3f} clipf={info.get('clipf',0):.2f}")
         if it % args.gate_every == 0:
             wr = _gate(args.gate_n)
@@ -613,11 +635,24 @@ def main():
                            os.path.join(MODELS, f"{args.out}.pt"))
                 line += " *"
         print(line, flush=True)
-        if pr is None and args.snap_every and it % args.snap_every == 0:
-            snapshots.append((f"snap{it}", net_agent(snapshot_net(net, ck["cfg"], dev), dev, ms)))
-            if len(snapshots) > args.max_snaps:
-                snapshots.pop(0)
-            print(f"[ppo]   + PFSP snapshot (pool now {len(static_pool)+len(snapshots)})", flush=True)
+        if args.snap_every and it % args.snap_every == 0:
+            if pr is not None:                                    # parallel: ship snapshot as a ckpt file
+                os.makedirs(snap_dir, exist_ok=True)
+                sp = os.path.join(snap_dir, f"{args.out}_snap{it}.pt")
+                torch.save({"state": net.state_dict(), "cfg": ck["cfg"]}, sp)
+                snap_paths.append(sp)
+                if len(snap_paths) > args.max_snaps:
+                    old = snap_paths.pop(0)
+                    try:
+                        os.remove(old)
+                    except OSError:
+                        pass
+                print(f"[ppo]   + PFSP snapshot {os.path.basename(sp)} (snaps={len(snap_paths)})", flush=True)
+            else:                                                # serial: in-process callable
+                snapshots.append((f"snap{it}", net_agent(snapshot_net(net, ck["cfg"], dev), dev, ms)))
+                if len(snapshots) > args.max_snaps:
+                    snapshots.pop(0)
+                print(f"[ppo]   + PFSP snapshot (pool now {len(static_pool)+len(snapshots)})", flush=True)
     if pr is not None:
         pr.close()
     print(f"[ppo] best gate WR vs producer = {best:.3f}")

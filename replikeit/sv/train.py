@@ -86,6 +86,9 @@ def main():
     ap.add_argument("--lr", type=float, default=3e-4)
     ap.add_argument("--wd", type=float, default=1e-4)
     ap.add_argument("--frac-w", type=float, default=0.3)
+    ap.add_argument("--init-ckpt", default="",
+                    help="warm-start weights from models/<name>.pt (resume/continue "
+                         "training; pair with fewer --epochs + lower --lr for a warm restart)")
     args = ap.parse_args()
 
     dev = ("cuda" if torch.cuda.is_available()
@@ -101,6 +104,12 @@ def main():
     model = BCPolicy(args.d_model, args.layers, args.heads, args.ff, args.dropout).to(dev)
     nparam = sum(p.numel() for p in model.parameters())
     print(f"[train] params={nparam/1e6:.2f}M")
+    if args.init_ckpt:
+        ick = torch.load(os.path.join(MODELS, f"{args.init_ckpt}.pt"),
+                         map_location=dev, weights_only=False)
+        model.load_state_dict(ick["state"])
+        print(f"[train] warm-start from {args.init_ckpt} "
+              f"(val acc_launch={ick.get('val', {}).get('acc_launch', 0):.4f})")
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.wd)
     sched = torch.optim.lr_scheduler.OneCycleLR(
         opt, max_lr=args.lr, epochs=args.epochs, steps_per_epoch=len(trl))
